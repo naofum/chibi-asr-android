@@ -1,0 +1,15 @@
+[package]
+name = "chibi-asr-bridge"
+description = "C ABI wrapper around chibi-asr for Android (JNA)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "chibi_asr"
+crate-type = ["cdylib"]
+
+[dependencies]
+chibi-core.workspace = true
+chibi-asr = { path = "../upstream/crates/asr" }
+serde_json.workspace = true

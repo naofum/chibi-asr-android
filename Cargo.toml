@@ -1,0 +1,18 @@
+[workspace]
+resolver = "3"
+members = ["upstream/crates/core", "upstream/crates/asr", "bridge"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+chibi-core = { path = "upstream/crates/core" }
+serde_json = "1"
+wasm-bindgen = "=0.2.130"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
