@@ -1,3 +1,4 @@
+﻿// Modified by chibi-asr-android: AArch64 NEON kernels added (see docs/NEON.md).
 //! Matrix products over row-major arrays. Weights are read as stored and expanded sixteen output columns at a time into a tile
 //! that every row of the input uses. Each output adds its inputs in input order, so the result is the same whatever the
 //! weights' storage or layout.
@@ -45,6 +46,41 @@ unsafe fn block(x: &[f32], xs: usize, w: &[f32], stride: usize, column: usize, r
     }
 }
 
+/// `block` of 1..4 rows and 16 columns on 64-bit Arm (NEON), each output adding its inputs in input order without fused
+/// multiply-adds, so the result matches the scalar loops bit for bit.
+#[cfg(target_arch = "aarch64")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn block_neon<const N: usize>(x: &[f32], xs: usize, w: &[f32], stride: usize, column: usize, r: usize, o: usize, inputs: usize,
+                                     outputs: usize, y: &mut [f32]) {
+    use core::arch::aarch64::*;
+    unsafe {
+        let yp = y.as_mut_ptr();
+        let mut acc = [[vdupq_n_f32(0.0); 4]; N];
+        for (a, row) in acc.iter_mut().enumerate() {
+            for (v, lane) in row.iter_mut().enumerate() {
+                *lane = vld1q_f32(yp.add((r + a) * outputs + o + 4 * v));
+            }
+        }
+        let xp = x.as_ptr();
+        let wp = w.as_ptr().add(column);
+        for i in 0..inputs {
+            let at = wp.add(i * stride);
+            let ws = [vld1q_f32(at), vld1q_f32(at.add(4)), vld1q_f32(at.add(8)), vld1q_f32(at.add(12))];
+            for (a, row) in acc.iter_mut().enumerate() {
+                let xv = vdupq_n_f32(*xp.add((r + a) * xs + i));
+                for v in 0..4 {
+                    row[v] = vfmaq_f32(row[v], xv, ws[v]);
+                }
+            }
+        }
+        for (a, row) in acc.iter().enumerate() {
+            for (v, lane) in row.iter().enumerate() {
+                vst1q_f32(yp.add((r + a) * outputs + o + 4 * v), *lane);
+            }
+        }
+    }
+}
+
 /// y[rows, o..o + width] += x[rows, inputs] · w, where row r of x starts at `x[r * xs]` and the weight of input i for output
 /// o + j is `w[i * stride + column + j]`.
 #[allow(clippy::too_many_arguments)]
@@ -57,6 +93,20 @@ fn columns(x: &[f32], xs: usize, w: &[f32], stride: usize, column: usize, rows: 
         if block == ROWS && width == COLUMNS {
             assert!(w.len() >= (inputs - 1) * stride + column + COLUMNS);
             unsafe { self::block(x, xs, w, stride, column, r, o, inputs, outputs, y) };
+            r += ROWS;
+            continue;
+        }
+        #[cfg(target_arch = "aarch64")]
+        if width == COLUMNS && inputs > 0 {
+            assert!(w.len() >= (inputs - 1) * stride + column + COLUMNS);
+            unsafe {
+                match block {
+                    4 => block_neon::<4>(x, xs, w, stride, column, r, o, inputs, outputs, y),
+                    3 => block_neon::<3>(x, xs, w, stride, column, r, o, inputs, outputs, y),
+                    2 => block_neon::<2>(x, xs, w, stride, column, r, o, inputs, outputs, y),
+                    _ => block_neon::<1>(x, xs, w, stride, column, r, o, inputs, outputs, y),
+                }
+            }
             r += ROWS;
             continue;
         }
@@ -145,7 +195,35 @@ fn transposed(lines: &[f32], span: usize, n: usize, tile: &mut [f32]) {
     }
 }
 
-#[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+/// The same transpose on 64-bit Arm (NEON), four rows and four columns at a time.
+#[cfg(target_arch = "aarch64")]
+fn transposed(lines: &[f32], span: usize, n: usize, tile: &mut [f32]) {
+    use core::arch::aarch64::*;
+    assert!(lines.len() >= COLUMNS * span && tile.len() >= n * COLUMNS && n % 4 == 0 && n <= span);
+    unsafe {
+        let (lp, tp) = (lines.as_ptr(), tile.as_mut_ptr());
+        for j in (0..COLUMNS).step_by(4) {
+            for i in (0..n).step_by(4) {
+                let r0 = vld1q_f32(lp.add(j * span + i));
+                let r1 = vld1q_f32(lp.add((j + 1) * span + i));
+                let r2 = vld1q_f32(lp.add((j + 2) * span + i));
+                let r3 = vld1q_f32(lp.add((j + 3) * span + i));
+                let (t0, t1) = (vtrn1q_f32(r0, r1), vtrn2q_f32(r0, r1));
+                let (t2, t3) = (vtrn1q_f32(r2, r3), vtrn2q_f32(r2, r3));
+                let c0 = vreinterpretq_f32_f64(vtrn1q_f64(vreinterpretq_f64_f32(t0), vreinterpretq_f64_f32(t2)));
+                let c1 = vreinterpretq_f32_f64(vtrn1q_f64(vreinterpretq_f64_f32(t1), vreinterpretq_f64_f32(t3)));
+                let c2 = vreinterpretq_f32_f64(vtrn2q_f64(vreinterpretq_f64_f32(t0), vreinterpretq_f64_f32(t2)));
+                let c3 = vreinterpretq_f32_f64(vtrn2q_f64(vreinterpretq_f64_f32(t1), vreinterpretq_f64_f32(t3)));
+                vst1q_f32(tp.add(i * COLUMNS + j), c0);
+                vst1q_f32(tp.add((i + 1) * COLUMNS + j), c1);
+                vst1q_f32(tp.add((i + 2) * COLUMNS + j), c2);
+                vst1q_f32(tp.add((i + 3) * COLUMNS + j), c3);
+            }
+        }
+    }
+}
+
+#[cfg(not(any(all(target_arch = "wasm32", target_feature = "simd128"), target_arch = "aarch64")))]
 fn transposed(lines: &[f32], span: usize, n: usize, tile: &mut [f32]) {
     for j in 0..COLUMNS {
         for i in 0..n {

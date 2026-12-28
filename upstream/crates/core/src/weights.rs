@@ -1,3 +1,4 @@
+﻿// Modified by chibi-asr-android: AArch64 NEON kernels added (see docs/NEON.md).
 //! Tensors as a GGUF file stores them. F16, Q8_0 and Q4_1 matrices stay in their blocks and are expanded to float32 a few
 //! values at a time where they are used, so the file must outlive every `Weights` taken from it.
 
@@ -67,6 +68,20 @@ impl<'a> Weights<'a> {
                 let b = &raw[34 * block..34 * block + 34];
                 let d = half_at(b, 0);
                 let q: &[u8; 16] = b[2 + 16 * half..18 + 16 * half].try_into().unwrap();
+                #[cfg(target_arch = "aarch64")]
+                unsafe {
+                    use core::arch::aarch64::*;
+                    let bytes = vld1q_s8(q.as_ptr().cast::<i8>());
+                    let lo = vmovl_s8(vget_low_s8(bytes));
+                    let hi = vmovl_s8(vget_high_s8(bytes));
+                    let scale = vdupq_n_f32(d);
+                    let p = out.as_mut_ptr();
+                    vst1q_f32(p, vmulq_f32(vcvtq_f32_s32(vmovl_s16(vget_low_s16(lo))), scale));
+                    vst1q_f32(p.add(4), vmulq_f32(vcvtq_f32_s32(vmovl_s16(vget_high_s16(lo))), scale));
+                    vst1q_f32(p.add(8), vmulq_f32(vcvtq_f32_s32(vmovl_s16(vget_low_s16(hi))), scale));
+                    vst1q_f32(p.add(12), vmulq_f32(vcvtq_f32_s32(vmovl_s16(vget_high_s16(hi))), scale));
+                }
+                #[cfg(not(target_arch = "aarch64"))]
                 for j in 0..16 {
                     out[j] = f32::from(q[j] as i8) * d;
                 }
@@ -76,7 +91,27 @@ impl<'a> Weights<'a> {
                 let b = &raw[20 * block..20 * block + 20];
                 let (d, m) = (half_at(b, 0), half_at(b, 2));
                 let q: &[u8; 16] = b[4..20].try_into().unwrap();
+                #[cfg(not(target_arch = "aarch64"))]
                 let shift = 4 * half as u32;
+                #[cfg(target_arch = "aarch64")]
+                unsafe {
+                    use core::arch::aarch64::*;
+                    let bytes = vld1q_u8(q.as_ptr());
+                    let nibbles = if half == 0 { vandq_u8(bytes, vdupq_n_u8(15)) } else { vshrq_n_u8::<4>(bytes) };
+                    let lo = vmovl_u8(vget_low_u8(nibbles));
+                    let hi = vmovl_u8(vget_high_u8(nibbles));
+                    let (scale, add) = (vdupq_n_f32(d), vdupq_n_f32(m));
+                    let p = out.as_mut_ptr();
+                    let f0 = vcvtq_f32_u32(vmovl_u16(vget_low_u16(lo)));
+                    let f1 = vcvtq_f32_u32(vmovl_u16(vget_high_u16(lo)));
+                    let f2 = vcvtq_f32_u32(vmovl_u16(vget_low_u16(hi)));
+                    let f3 = vcvtq_f32_u32(vmovl_u16(vget_high_u16(hi)));
+                    vst1q_f32(p, vfmaq_f32(add, f0, scale));
+                    vst1q_f32(p.add(4), vfmaq_f32(add, f1, scale));
+                    vst1q_f32(p.add(8), vfmaq_f32(add, f2, scale));
+                    vst1q_f32(p.add(12), vfmaq_f32(add, f3, scale));
+                }
+                #[cfg(not(target_arch = "aarch64"))]
                 for j in 0..16 {
                     out[j] = f32::from((q[j] >> shift) & 15) * d + m;
                 }

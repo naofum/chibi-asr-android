@@ -1,3 +1,4 @@
+﻿// Modified by chibi-asr-android: AArch64 NEON kernels added (see docs/NEON.md).
 //! Branch-free polynomials, so that loops calling them become SIMD.
 
 #[inline(always)]
@@ -46,6 +47,46 @@ pub fn erf4(x: core::arch::wasm32::v128) -> core::arch::wasm32::v128 {
     }
     let y = f32x4_sub(f32x4_splat(1.0), f32x4_mul(f32x4_mul(t, p), exp4(f32x4_mul(f32x4_neg(a), a))));
     v128_bitselect(f32x4_neg(y), y, f32x4_lt(x, f32x4_splat(0.0)))
+}
+
+/// `exp` of four values on 64-bit Arm (NEON), with the same operations in the same order as `exp`.
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+pub fn exp4(x: core::arch::aarch64::float32x4_t) -> core::arch::aarch64::float32x4_t {
+    use core::arch::aarch64::*;
+    unsafe {
+        let x = vminq_f32(vdupq_n_f32(88.0), vmaxq_f32(vdupq_n_f32(-87.0), x));
+        let n = vrndnq_f32(vmulq_f32(x, vdupq_n_f32(std::f32::consts::LOG2_E)));
+        let r = vsubq_f32(
+            vsubq_f32(x, vmulq_f32(n, vdupq_n_f32(0.693_145_75))),
+            vmulq_f32(n, vdupq_n_f32(1.428_606_8e-6)),
+        );
+        let mut p = vdupq_n_f32(0.001_391_7);
+        for c in [0.008_333_45f32, 0.041_666_42, 0.166_666_67, 0.5, 1.0, 1.0] {
+            p = vaddq_f32(vdupq_n_f32(c), vmulq_f32(r, p));
+        }
+        let scale = vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(n), vdupq_n_s32(127)));
+        vmulq_f32(p, vreinterpretq_f32_s32(scale))
+    }
+}
+
+/// `erf` of four values on 64-bit Arm (NEON), with the same operations in the same order as `erf`.
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+pub fn erf4(x: core::arch::aarch64::float32x4_t) -> core::arch::aarch64::float32x4_t {
+    use core::arch::aarch64::*;
+    unsafe {
+        let a = vabsq_f32(x);
+        let t = vdivq_f32(vdupq_n_f32(1.0), vaddq_f32(vdupq_n_f32(1.0), vmulq_f32(vdupq_n_f32(0.327_591_1), a)));
+        let mut p = vdupq_n_f32(1.061_405_4);
+        for c in [-1.453_152_1f32, 1.421_413_7, -0.284_496_74, 0.254_829_6] {
+            p = vaddq_f32(vdupq_n_f32(c), vmulq_f32(t, p));
+        }
+        let e = exp4(vmulq_f32(vnegq_f32(a), a));
+        let y = vsubq_f32(vdupq_n_f32(1.0), vmulq_f32(vmulq_f32(t, p), e));
+        let negative = vcltq_f32(x, vdupq_n_f32(0.0));
+        vbslq_f32(negative, vnegq_f32(y), y)
+    }
 }
 
 #[cfg(test)]

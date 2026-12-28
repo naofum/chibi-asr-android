@@ -4,9 +4,11 @@ Copyright 2026 naofum
 This product includes software from chibi-runtime
 (https://github.com/simulacra-inc/chibi-runtime), commit
 5108208f8384fe90f5bcc4cec58a6d9a9b08fb5d, licensed under the Apache License 2.0.
-The upstream crates (crates/core and crates/asr) are included unmodified under
-upstream/; the C ABI bridge (bridge/) and the Android/Kotlin library (android/)
-are additions of this project.
+The upstream crates (crates/core and crates/asr) are included under upstream/;
+crates/asr is unmodified, while crates/core has local AArch64 NEON additions to
+fastmath.rs, linear.rs, ops.rs and weights.rs (each file is marked, and
+docs/NEON.md describes the changes). The C ABI bridge (bridge/) and the
+Android/Kotlin library (android/) are additions of this project.
 
 The chibi-asr model weights are distributed separately by simulacra-inc at
 https://huggingface.co/simulacra-inc/chibi-asr under the Apache License 2.0 and

@@ -113,7 +113,7 @@ class ChibiModelStore(
             connectTimeout = 20_000
             readTimeout = 30_000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "chibi-asr-android/0.1.1 (Android)")
+            setRequestProperty("User-Agent", "chibi-asr-android/0.2.0 (Android)")
             setRequestProperty("Accept", "*/*")
         }
         try {

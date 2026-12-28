@@ -4,31 +4,37 @@ An unofficial Android native port of [chibi-asr](https://github.com/simulacra-in
 [chibi-runtime](https://github.com/simulacra-inc/chibi-runtime): a small Japanese speech
 recognizer (16 kHz audio to display text and its kana reading).
 
-The upstream runtime is written in Rust for WebAssembly. This project keeps its model code
-(`crates/core`, `crates/asr` from chibi-runtime) unchanged, adds a thin C ABI bridge instead of
-the `wasm-bindgen` entry point, and builds it as an Android native library (`libchibi_asr.so`)
-with a Kotlin/JNA API. It is Apache-2.0 licensed, like upstream. Model files are downloaded
-from Hugging Face at runtime and are not included in this repository.
+The upstream runtime is written in Rust for WebAssembly. This project vendors its model code
+(`crates/core`, `crates/asr` from chibi-runtime), adds AArch64 NEON ports of the hot kernels to
+`crates/core` (see [docs/NEON.md](docs/NEON.md)), adds a thin C ABI bridge instead of the
+`wasm-bindgen` entry point, and builds it as an Android native library (`libchibi_asr.so`) with a
+Kotlin/JNA API. It is Apache-2.0 licensed, like upstream. Model files are downloaded from Hugging
+Face at runtime and are not included in this repository.
 
-## Status (v0.1.1)
+## Status (v0.2.0)
 
-- **Supported ABIs**: `arm64-v8a` (tested on a device), `armeabi-v7a`, `x86_64` (built; not yet
-  run on real hardware/emulator). Prebuilt `.so` files are committed under
-  `android/src/main/jniLibs/`.
+- **Supported ABIs**: `arm64-v8a` (tested on a device; NEON kernels), `armeabi-v7a`, `x86_64`
+  (built; scalar fallback kernels, not yet run on real hardware/emulator). Prebuilt `.so` files
+  are committed under `android/src/main/jniLibs/`.
 - **Speed on SHARP SH-52F (Android 16)** with the 5.832 s Japanese TTS sample
-  「これはボイスメモの文字起こしテストです。今日はいい天気ですね。」:
-  - model load: int8 46 ms / int4 27 ms
-  - one-shot `recognize`: int8 2,064 / 2,046 ms, int4 2,143 / 2,140 ms (about 2.8× faster than
-    real time)
-  - streaming `Listener` (292 chunks of 20 ms, no real-time pacing): int8 3,333 ms total,
-    int4 3,443 ms total (about 1.7× faster than real time). A `push` that finishes an utterance
-    takes about 1.3–1.4 s (it runs `recognize`); partial updates in between are light.
-  - Rust heap: int8 ~30.4 MB live / ~40.3 MB peak; int4 ~18.3 MB live / ~28.4 MB peak.
+  「これはボイスメモの文字起こしテストです。今日はいい天気ですね。」 (file-based
+  `ChibiAsrInstrumentedTest`):
+  - model load: int8 ~43 ms / int4 ~25 ms
+  - one-shot `recognize`: int8 733–750 ms, int4 796–806 ms (about 7.2–8.0× faster than real
+    time; 2.7–2.8× faster than the scalar build in v0.1.1)
+  - streaming `Listener` (292 chunks of 20 ms, no real-time pacing): int8 1,221–1,224 ms total,
+    int4 1,302–1,310 ms total (about 4.5–4.8× faster than real time; 2.6–2.7× faster than
+    v0.1.1). A `push` that finishes an utterance takes about 0.49–0.52 s (it runs `recognize`);
+    `finish` takes about 0.31–0.33 s.
+  - Rust heap: int8 ~30.4 MB live / ~40.3 MB peak; int4 ~18.3 MB live / ~28.4 MB peak
+    (unchanged from v0.1.1; the NEON kernels allocate nothing extra).
   - Output for both models: 「これはボイスメモの文字起こしテストです今日はいい天気ですね。」;
-    the listener splits it into two timestamped utterances (0.00–3.58 s and 3.58–5.83 s).
-- **Kernels**: upstream's hand-written SIMD kernels are WebAssembly-only; on Android the scalar
-  fallback kernels build and run as measured above. NEON ports of the hot kernels are a future
-  optimization.
+    the listener splits it into two timestamped utterances (0.00–3.58 s and 3.58–5.83 s), the
+    same text and kana as the scalar build.
+- **Kernels**: AArch64 NEON ports of the hot kernels (4 × 16 FMA linear micro-kernel and
+  transpose, Q8_0 / Q4_1 weight expansion, layer norm, GELU / SiLU / GLU, softmax / log-softmax,
+  dot, add) are used automatically on `arm64-v8a`. `armeabi-v7a` and `x86_64` (and host builds)
+  use the upstream scalar fallbacks. Details and benchmarks: [docs/NEON.md](docs/NEON.md).
 
 ## Requirements
 
@@ -66,14 +72,14 @@ and depend on it:
 
 ```kotlin
 dependencies {
-    implementation("io.github.naofum:chibi-asr-android:0.1.1")
+    implementation("io.github.naofum:chibi-asr-android:0.2.0")
 }
 ```
 
 JNA (`net.java.dev.jna:jna:5.18.1@aar`) is an `api` dependency of the library and is resolved
 automatically. Prebuilt AARs are attached to
 [GitHub Releases](https://github.com/naofum/chibi-asr-android/releases) by the CI workflow on every
-`v*` tag push as `chibi-asr-android-<tag>.aar` (for example `chibi-asr-android-v0.1.1.aar`); the
+`v*` tag push as `chibi-asr-android-<tag>.aar` (for example `chibi-asr-android-v0.2.0.aar`); the
 same file is available locally at `android/build/outputs/aar/chibi-asr-android-release.aar`. If
 you use a standalone AAR instead of the Gradle dependency, add the JNA AAR to your app's
 dependencies yourself.
@@ -142,18 +148,20 @@ export ANDROID_NDK_HOME=/path/to/android-ndk   # r26+ (tested 28.2.13676358)
   + `ndk/<latest>`, or a local SDK; the generic NDK `clang` driver is invoked with an explicit
   `--target=<triple><api>` linker flag (API 26), so no hard-coded host path is stored in the repo.
 - Host tests for the upstream crates and bridge: `cargo test --release` in the repository root
-  (scalar kernels are used on the host, same as on Android).
+  (host builds use the scalar kernels; the NEON kernels are compiled into the `arm64-v8a` library).
 - Instrumented tests: `./gradlew :chibi-asr-android:assembleDebugAndroidTest`, install
   `android/build/outputs/apk/androidTest/debug/chibi-asr-android-debug-androidTest.apk` and run
   `adb shell am instrument -w io.github.naofum.chibiasr.test/androidx.test.runner.AndroidJUnitRunner`.
-  The tests use a 5.832 s PCM asset (`android/src/androidTest/assets/speech_test_16k.pcm`) and
-  obtain the models with `ChibiModelStore.ensureModel` (skipped when the model cannot be
-  downloaded and is not already installed).
+  The tests are file-based: they use a 5.832 s PCM asset
+  (`android/src/androidTest/assets/speech_test_16k.pcm`), obtain the models with
+  `ChibiModelStore.ensureModel` (the test APK declares `INTERNET`; tests are skipped when a model
+  cannot be downloaded and is not already installed), and log wall times plus the per-stage
+  `time` breakdown. No speaker-to-microphone loopback is needed.
 
 ## Repository layout
 
 ```
-upstream/                  # unmodified chibi-runtime crates/core and crates/asr
+upstream/                  # chibi-runtime crates/core (with NEON additions) and crates/asr (unmodified)
   CHIBI_RUNTIME_COMMIT     # pinned upstream commit
   LICENSE                  # Apache-2.0 (upstream)
 bridge/                    # C ABI wrapper (libchibi_asr.so)
@@ -161,18 +169,20 @@ android/                   # Android library module "chibi-asr-android"
   src/main/java/...        # Kotlin/JNA API, model catalog and store
   src/main/jniLibs/        # prebuilt libchibi_asr.so (arm64-v8a, armeabi-v7a, x86_64)
   src/test/                # JVM unit tests
-  src/androidTest/         # device tests
+  src/androidTest/         # file-based device tests (PCM asset)
 tools/build-native.{sh,ps1}
-docs/UPSTREAM.md           # upstream commit, model pins, update procedure
+docs/UPSTREAM.md           # upstream commit, model pins, local NEON changes, update procedure
+docs/NEON.md               # NEON kernels, notes and before/after benchmarks
 ```
 
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
-- `upstream/` contains unmodified sources from
+- `upstream/` contains sources from
   [simulacra-inc/chibi-runtime](https://github.com/simulacra-inc/chibi-runtime) at commit
-  `5108208f8384fe90f5bcc4cec58a6d9a9b08fb5d` (Apache-2.0).
+  `5108208f8384fe90f5bcc4cec58a6d9a9b08fb5d` (Apache-2.0), with local AArch64 NEON additions to
+  four files of `crates/core` (marked in each file and listed in `docs/UPSTREAM.md`).
 - The model weights are distributed by simulacra-inc at
   [simulacra-inc/chibi-asr](https://huggingface.co/simulacra-inc/chibi-asr) under Apache-2.0 and
   are not included here.

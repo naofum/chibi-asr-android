@@ -40,9 +40,12 @@ class ChibiAsrInstrumentedTest {
     }
 
     private fun obtainModel(spec: ChibiModelSpec): File? = try {
-        store.ensureModel(spec) { downloaded, total ->
-            if (total > 0 && downloaded == total) Log.i(TAG, "${spec.id} downloaded/verified")
-        }
+        store.ensureModel(
+            spec,
+            onProgress = { downloaded, total ->
+                if (total > 0 && downloaded == total) Log.i(TAG, "${spec.id} downloaded/verified")
+            },
+        )
     } catch (e: IOException) {
         Log.w(TAG, "could not obtain ${spec.id} model: ${e.message}")
         null
@@ -62,6 +65,8 @@ class ChibiAsrInstrumentedTest {
                 "heapLive=${engine.heapLiveBytes} heapPeak=${engine.heapPeakBytes}",
         )
         Log.i(TAG, "$label recognize text=[${result.text}] kana=[${result.kana}]")
+        val time = org.json.JSONObject(result.rawJson).optJSONObject("time")
+        Log.i(TAG, "$label recognize time=$time")
         assertTrue("$label text should not be empty", result.text.isNotBlank())
         assertTrue("$label text should mention ボイスメモ: '${result.text}'", result.text.contains("ボイスメモ"))
         assertTrue("$label text should mention 天気: '${result.text}'", result.text.contains("天気"))

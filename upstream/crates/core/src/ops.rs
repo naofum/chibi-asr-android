@@ -1,3 +1,4 @@
+﻿// Modified by chibi-asr-android: AArch64 NEON kernels added (see docs/NEON.md).
 //! Element-wise and row-wise operations over row-major [rows, width] arrays.
 use crate::fastmath;
 
@@ -8,6 +9,16 @@ pub fn layer_norm(x: &mut [f32], weight: &[f32], bias: &[f32]) {
         let mut quads = x.chunks_exact_mut(4 * width);
         for rows in &mut quads {
             unsafe { layer_norm4(rows, weight, bias) };
+        }
+        quads.into_remainder()
+    } else {
+        x
+    };
+    #[cfg(target_arch = "aarch64")]
+    let x = if width.is_multiple_of(4) && width > 0 {
+        let mut quads = x.chunks_exact_mut(4 * width);
+        for rows in &mut quads {
+            unsafe { layer_norm4_neon(rows, weight, bias) };
         }
         quads.into_remainder()
     } else {
@@ -69,6 +80,65 @@ unsafe fn layer_norm4(rows: &mut [f32], weight: &[f32], bias: &[f32]) {
     }
 }
 
+/// `layer_norm` of four rows on 64-bit Arm (NEON): one row in each lane while the means and variances are added, with the
+/// same additions in the same order as the scalar loop.
+#[cfg(target_arch = "aarch64")]
+unsafe fn layer_norm4_neon(rows: &mut [f32], weight: &[f32], bias: &[f32]) {
+    use core::arch::aarch64::*;
+    let width = weight.len();
+    assert!(rows.len() == 4 * width && bias.len() == width);
+    let p = rows.as_mut_ptr();
+    unsafe {
+        // Values i..i + 4 of the four rows, as four vectors of one value of each row.
+        let columns = |i: usize| -> [float32x4_t; 4] {
+            let r0 = vld1q_f32(p.add(i));
+            let r1 = vld1q_f32(p.add(width + i));
+            let r2 = vld1q_f32(p.add(2 * width + i));
+            let r3 = vld1q_f32(p.add(3 * width + i));
+            let t0 = vtrn1q_f32(r0, r1);
+            let t1 = vtrn2q_f32(r0, r1);
+            let t2 = vtrn1q_f32(r2, r3);
+            let t3 = vtrn2q_f32(r2, r3);
+            [
+                vreinterpretq_f32_f64(vtrn1q_f64(vreinterpretq_f64_f32(t0), vreinterpretq_f64_f32(t2))),
+                vreinterpretq_f32_f64(vtrn1q_f64(vreinterpretq_f64_f32(t1), vreinterpretq_f64_f32(t3))),
+                vreinterpretq_f32_f64(vtrn2q_f64(vreinterpretq_f64_f32(t0), vreinterpretq_f64_f32(t2))),
+                vreinterpretq_f32_f64(vtrn2q_f64(vreinterpretq_f64_f32(t1), vreinterpretq_f64_f32(t3))),
+            ]
+        };
+        let n = vdupq_n_f32(width as f32);
+        let mut sum = vdupq_n_f32(-0.0);
+        for i in (0..width).step_by(4) {
+            for c in columns(i) {
+                sum = vaddq_f32(sum, c);
+            }
+        }
+        let mean = vdivq_f32(sum, n);
+        let mut squares = vdupq_n_f32(-0.0);
+        for i in (0..width).step_by(4) {
+            for c in columns(i) {
+                let d = vsubq_f32(c, mean);
+                squares = vaddq_f32(squares, vmulq_f32(d, d));
+            }
+        }
+        let scale = vdivq_f32(vdupq_n_f32(1.0), vsqrtq_f32(vaddq_f32(vdivq_f32(squares, n), vdupq_n_f32(1e-5))));
+        let mut means = [0f32; 4];
+        let mut scales = [0f32; 4];
+        vst1q_f32(means.as_mut_ptr(), mean);
+        vst1q_f32(scales.as_mut_ptr(), scale);
+        for (l, (&m, &s)) in means.iter().zip(&scales).enumerate() {
+            let (mv, sv) = (vdupq_n_f32(m), vdupq_n_f32(s));
+            let row = p.add(l * width);
+            for i in (0..width).step_by(4) {
+                let v = vld1q_f32(row.add(i));
+                let w = vld1q_f32(weight.as_ptr().add(i));
+                let b = vld1q_f32(bias.as_ptr().add(i));
+                vst1q_f32(row.add(i), vaddq_f32(vmulq_f32(vmulq_f32(vsubq_f32(v, mv), sv), w), b));
+            }
+        }
+    }
+}
+
 pub fn normed(x: &[f32], weight: &[f32], bias: &[f32]) -> Vec<f32> {
     let mut y = x.to_vec();
     layer_norm(&mut y, weight, bias);
@@ -90,12 +160,38 @@ pub fn gelu(x: &mut [f32]) {
         }
         lanes.into_remainder()
     };
+    #[cfg(target_arch = "aarch64")]
+    let x = {
+        use core::arch::aarch64::*;
+        let mut lanes = x.chunks_exact_mut(4);
+        for c in &mut lanes {
+            unsafe {
+                let v = vld1q_f32(c.as_ptr());
+                let e = fastmath::erf4(vmulq_f32(v, vdupq_n_f32(std::f32::consts::FRAC_1_SQRT_2)));
+                vst1q_f32(c.as_mut_ptr(), vmulq_f32(vmulq_f32(vdupq_n_f32(0.5), v), vaddq_f32(vdupq_n_f32(1.0), e)));
+            }
+        }
+        lanes.into_remainder()
+    };
     for v in x {
         *v = 0.5 * *v * (1.0 + fastmath::erf(*v * std::f32::consts::FRAC_1_SQRT_2));
     }
 }
 
 pub fn silu(x: &mut [f32]) {
+    #[cfg(target_arch = "aarch64")]
+    let x = {
+        use core::arch::aarch64::*;
+        let mut lanes = x.chunks_exact_mut(4);
+        for c in &mut lanes {
+            unsafe {
+                let v = vld1q_f32(c.as_ptr());
+                let e = fastmath::exp4(vnegq_f32(v));
+                vst1q_f32(c.as_mut_ptr(), vdivq_f32(v, vaddq_f32(vdupq_n_f32(1.0), e)));
+            }
+        }
+        lanes.into_remainder()
+    };
     for v in x {
         *v /= 1.0 + fastmath::exp(-*v);
     }
@@ -106,6 +202,24 @@ pub fn glu(x: &[f32], rows: usize, width: usize) -> Vec<f32> {
     let mut y = vec![0f32; rows * width];
     for (out, row) in y.chunks_exact_mut(width).zip(x.chunks_exact(2 * width)) {
         let (a, b) = row.split_at(width);
+        #[cfg(target_arch = "aarch64")]
+        {
+            use core::arch::aarch64::*;
+            let mut j = 0;
+            while j + 4 <= width {
+                unsafe {
+                    let av = vld1q_f32(a.as_ptr().add(j));
+                    let bv = vld1q_f32(b.as_ptr().add(j));
+                    let e = fastmath::exp4(vnegq_f32(bv));
+                    vst1q_f32(out.as_mut_ptr().add(j), vdivq_f32(av, vaddq_f32(vdupq_n_f32(1.0), e)));
+                }
+                j += 4;
+            }
+            for ((o, a), b) in out[j..].iter_mut().zip(&a[j..]).zip(&b[j..]) {
+                *o = a / (1.0 + fastmath::exp(-b));
+            }
+        }
+        #[cfg(not(target_arch = "aarch64"))]
         for ((o, a), b) in out.iter_mut().zip(a).zip(b) {
             *o = a / (1.0 + fastmath::exp(-b));
         }
@@ -114,29 +228,87 @@ pub fn glu(x: &[f32], rows: usize, width: usize) -> Vec<f32> {
 }
 
 pub fn add(x: &mut [f32], y: &[f32]) {
+    #[cfg(target_arch = "aarch64")]
+    {
+        use core::arch::aarch64::*;
+        let n = x.len().min(y.len());
+        let mut i = 0;
+        while i + 4 <= n {
+            unsafe {
+                vst1q_f32(
+                    x.as_mut_ptr().add(i),
+                    vaddq_f32(vld1q_f32(x.as_ptr().add(i)), vld1q_f32(y.as_ptr().add(i))),
+                );
+            }
+            i += 4;
+        }
+        for (a, b) in x[i..n].iter_mut().zip(&y[i..n]) {
+            *a += b;
+        }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
     for (a, b) in x.iter_mut().zip(y) {
         *a += b;
     }
 }
 
 pub fn add_scaled(x: &mut [f32], y: &[f32], scale: f32) {
+    #[cfg(target_arch = "aarch64")]
+    {
+        use core::arch::aarch64::*;
+        let n = x.len().min(y.len());
+        unsafe {
+            let s = vdupq_n_f32(scale);
+            let mut i = 0;
+            while i + 4 <= n {
+                let a = vld1q_f32(x.as_ptr().add(i));
+                let b = vld1q_f32(y.as_ptr().add(i));
+                vst1q_f32(x.as_mut_ptr().add(i), vaddq_f32(a, vmulq_f32(s, b)));
+                i += 4;
+            }
+            for (a, b) in x[i..n].iter_mut().zip(&y[i..n]) {
+                *a += scale * b;
+            }
+        }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
     for (a, b) in x.iter_mut().zip(y) {
         *a += scale * b;
     }
 }
 
-/// Eight partial sums, which the compiler turns into SIMD.
+/// Eight partial sums, which the compiler turns into SIMD (or four NEON lanes twice on 64-bit Arm).
 #[inline]
 pub fn dot(a: &[f32], b: &[f32]) -> f32 {
-    let mut acc = [0f32; 8];
-    let (ca, cb) = (a.chunks_exact(8), b.chunks_exact(8));
-    let (ra, rb) = (ca.remainder(), cb.remainder());
-    for (x, y) in ca.zip(cb) {
-        for j in 0..8 {
-            acc[j] += x[j] * y[j];
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        use core::arch::aarch64::*;
+        let chunks = (a.len() / 8).min(b.len() / 8);
+        let mut acc0 = vdupq_n_f32(0.0);
+        let mut acc1 = vdupq_n_f32(0.0);
+        for c in 0..chunks {
+            let i = c * 8;
+            acc0 = vaddq_f32(acc0, vmulq_f32(vld1q_f32(a.as_ptr().add(i)), vld1q_f32(b.as_ptr().add(i))));
+            acc1 = vaddq_f32(acc1, vmulq_f32(vld1q_f32(a.as_ptr().add(i + 4)), vld1q_f32(b.as_ptr().add(i + 4))));
         }
+        let mut acc = [0f32; 8];
+        vst1q_f32(acc.as_mut_ptr(), acc0);
+        vst1q_f32(acc.as_mut_ptr().add(4), acc1);
+        let (ra, rb) = (&a[a.len() / 8 * 8..], &b[b.len() / 8 * 8..]);
+        return acc.iter().sum::<f32>() + ra.iter().zip(rb).map(|(x, y)| x * y).sum::<f32>();
     }
-    acc.iter().sum::<f32>() + ra.iter().zip(rb).map(|(x, y)| x * y).sum::<f32>()
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let mut acc = [0f32; 8];
+        let (ca, cb) = (a.chunks_exact(8), b.chunks_exact(8));
+        let (ra, rb) = (ca.remainder(), cb.remainder());
+        for (x, y) in ca.zip(cb) {
+            for j in 0..8 {
+                acc[j] += x[j] * y[j];
+            }
+        }
+        acc.iter().sum::<f32>() + ra.iter().zip(rb).map(|(x, y)| x * y).sum::<f32>()
+    }
 }
 
 pub fn argmax(row: &[f32]) -> usize {
@@ -172,6 +344,26 @@ fn exp_negative4(x: core::arch::wasm32::v128) -> core::arch::wasm32::v128 {
     }
     let scale = i32x4_shl(i32x4_add(i32x4_trunc_sat_f32x4(n), i32x4_splat(127)), 23);
     f32x4_mul(p, scale)
+}
+
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+fn exp_negative4(x: core::arch::aarch64::float32x4_t) -> core::arch::aarch64::float32x4_t {
+    use core::arch::aarch64::*;
+    unsafe {
+        let x = vmaxq_f32(x, vdupq_n_f32(-87.0));
+        let n = vrndnq_f32(vmulq_f32(x, vdupq_n_f32(std::f32::consts::LOG2_E)));
+        let r = vsubq_f32(
+            vsubq_f32(x, vmulq_f32(n, vdupq_n_f32(0.693_145_75))),
+            vmulq_f32(n, vdupq_n_f32(1.428_606_8e-6)),
+        );
+        let mut p = vdupq_n_f32(0.001_391_7);
+        for c in [0.008_333_45f32, 0.041_666_42, 0.166_666_67, 0.5, 1.0, 1.0] {
+            p = vaddq_f32(vmulq_f32(p, r), vdupq_n_f32(c));
+        }
+        let scale = vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(n), vdupq_n_s32(127)));
+        vmulq_f32(p, vreinterpretq_f32_s32(scale))
+    }
 }
 
 /// The row's maximum and Σ exp((row - maximum) · scale); with `store`, the row becomes exp((row - maximum) · scale).
@@ -211,7 +403,44 @@ fn exp_sum(row: &mut [f32], scale: f32, store: bool) -> (f32, f32) {
     }
 }
 
-#[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+/// The same on 64-bit Arm (NEON), with the four lanes added and summed as the WebAssembly SIMD version does.
+#[cfg(target_arch = "aarch64")]
+fn exp_sum(row: &mut [f32], scale: f32, store: bool) -> (f32, f32) {
+    use core::arch::aarch64::*;
+    let lanes = row.len() / 4 * 4;
+    let p = row.as_mut_ptr();
+    unsafe {
+        let mut top = vdupq_n_f32(f32::NEG_INFINITY);
+        for i in (0..lanes).step_by(4) {
+            top = vmaxq_f32(top, vld1q_f32(p.add(i)));
+        }
+        let mut most = [0f32; 4];
+        vst1q_f32(most.as_mut_ptr(), top);
+        let top = row[lanes..].iter().copied().chain(most).fold(f32::NEG_INFINITY, f32::max);
+        let (shift, factor) = (vdupq_n_f32(top), vdupq_n_f32(scale));
+        let mut sum = vdupq_n_f32(0.0);
+        for i in (0..lanes).step_by(4) {
+            let e = exp_negative4(vmulq_f32(vsubq_f32(vld1q_f32(p.add(i)), shift), factor));
+            if store {
+                vst1q_f32(p.add(i), e);
+            }
+            sum = vaddq_f32(sum, e);
+        }
+        let mut parts = [0f32; 4];
+        vst1q_f32(parts.as_mut_ptr(), sum);
+        let mut total: f32 = parts.iter().sum();
+        for v in row[lanes..].iter_mut() {
+            let e = exp_negative((*v - top) * scale);
+            if store {
+                *v = e;
+            }
+            total += e;
+        }
+        (top, total)
+    }
+}
+
+#[cfg(not(any(all(target_arch = "wasm32", target_feature = "simd128"), target_arch = "aarch64")))]
 fn exp_sum(row: &mut [f32], scale: f32, store: bool) -> (f32, f32) {
     let top = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let mut total = 0.0;
@@ -229,6 +458,21 @@ fn exp_sum(row: &mut [f32], scale: f32, store: bool) -> (f32, f32) {
 pub fn softmax(row: &mut [f32], scale: f32) {
     let (_, total) = exp_sum(row, scale, true);
     let inverse = 1.0 / total;
+    #[cfg(target_arch = "aarch64")]
+    {
+        use core::arch::aarch64::*;
+        let n = row.len() / 4 * 4;
+        unsafe {
+            let inv = vdupq_n_f32(inverse);
+            for i in (0..n).step_by(4) {
+                vst1q_f32(row.as_mut_ptr().add(i), vmulq_f32(vld1q_f32(row.as_ptr().add(i)), inv));
+            }
+        }
+        for v in row[n..].iter_mut() {
+            *v *= inverse;
+        }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
     for v in row.iter_mut() {
         *v *= inverse;
     }
@@ -237,6 +481,21 @@ pub fn softmax(row: &mut [f32], scale: f32) {
 pub fn log_softmax(row: &mut [f32]) {
     let (top, total) = exp_sum(row, 1.0, false);
     let shift = top + total.ln();
+    #[cfg(target_arch = "aarch64")]
+    {
+        use core::arch::aarch64::*;
+        let n = row.len() / 4 * 4;
+        unsafe {
+            let s = vdupq_n_f32(shift);
+            for i in (0..n).step_by(4) {
+                vst1q_f32(row.as_mut_ptr().add(i), vsubq_f32(vld1q_f32(row.as_ptr().add(i)), s));
+            }
+        }
+        for v in row[n..].iter_mut() {
+            *v -= shift;
+        }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
     for v in row.iter_mut() {
         *v -= shift;
     }
