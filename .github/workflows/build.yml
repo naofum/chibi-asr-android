@@ -21,15 +21,31 @@ jobs:
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
 
-      - uses: android-actions/setup-android@v3
-
-      - name: Install Android NDK
-        run: sdkmanager "ndk;28.2.13676358"
+      # GitHub-hosted runners already ship the Android SDK (ANDROID_HOME); do not
+      # use android-actions/setup-android, whose "sdkmanager tools" step fails on
+      # current cmdline-tools. Accept licenses and make sure an NDK is present.
+      - name: Ensure Android NDK
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$sdk"
+          sdkmanager="$(find "$sdk/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -n 1)"
+          yes | "$sdkmanager" --licenses >/dev/null || true
+          if [ ! -d "$sdk/ndk" ] || [ -z "$(ls -A "$sdk/ndk" 2>/dev/null)" ]; then
+            "$sdkmanager" "ndk;28.2.13676358"
+          fi
+          echo "Available NDKs:"
+          ls "$sdk/ndk"
 
       - name: Build native libraries for arm64-v8a, armeabi-v7a and x86_64
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
-        run: ./tools/build-native.sh
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ -z "${ANDROID_NDK_HOME:-}" ]; then
+            export ANDROID_NDK_HOME="$sdk/ndk/$(ls "$sdk/ndk" | sort -V | tail -n 1)"
+          fi
+          echo "Using NDK: $ANDROID_NDK_HOME"
+          ./tools/build-native.sh
 
       - name: JVM unit tests and AAR
         run: ./gradlew :chibi-asr-android:testDebugUnitTest :chibi-asr-android:assembleRelease --no-daemon
