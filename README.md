@@ -71,8 +71,12 @@ dependencies {
 ```
 
 JNA (`net.java.dev.jna:jna:5.18.1@aar`) is an `api` dependency of the library and is resolved
-automatically. If you copy the AAR from `android/build/outputs/aar/chibi-asr-android-release.aar`
-instead, add that JNA AAR to your app's dependencies yourself.
+automatically. Prebuilt AARs are attached to
+[GitHub Releases](https://github.com/naofum/chibi-asr-android/releases) by the CI workflow on every
+`v*` tag push as `chibi-asr-android-<tag>.aar` (for example `chibi-asr-android-v0.1.0.aar`); the
+same file is available locally at `android/build/outputs/aar/chibi-asr-android-release.aar`. If
+you use a standalone AAR instead of the Gradle dependency, add the JNA AAR to your app's
+dependencies yourself.
 
 ### Kotlin API
 
