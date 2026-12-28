@@ -1,4 +1,4 @@
-# chibi-asr-android
+﻿# chibi-asr-android
 
 An unofficial Android native port of [chibi-asr](https://github.com/simulacra-inc/chibi-asr) /
 [chibi-runtime](https://github.com/simulacra-inc/chibi-runtime): a small Japanese speech
@@ -10,7 +10,7 @@ the `wasm-bindgen` entry point, and builds it as an Android native library (`lib
 with a Kotlin/JNA API. It is Apache-2.0 licensed, like upstream. Model files are downloaded
 from Hugging Face at runtime and are not included in this repository.
 
-## Status (v0.1.0)
+## Status (v0.1.1)
 
 - **Supported ABIs**: `arm64-v8a` (tested on a device), `armeabi-v7a`, `x86_64` (built; not yet
   run on real hardware/emulator). Prebuilt `.so` files are committed under
@@ -66,14 +66,14 @@ and depend on it:
 
 ```kotlin
 dependencies {
-    implementation("io.github.naofum:chibi-asr-android:0.1.0")
+    implementation("io.github.naofum:chibi-asr-android:0.1.1")
 }
 ```
 
 JNA (`net.java.dev.jna:jna:5.18.1@aar`) is an `api` dependency of the library and is resolved
 automatically. Prebuilt AARs are attached to
 [GitHub Releases](https://github.com/naofum/chibi-asr-android/releases) by the CI workflow on every
-`v*` tag push as `chibi-asr-android-<tag>.aar` (for example `chibi-asr-android-v0.1.0.aar`); the
+`v*` tag push as `chibi-asr-android-<tag>.aar` (for example `chibi-asr-android-v0.1.1.aar`); the
 same file is available locally at `android/build/outputs/aar/chibi-asr-android-release.aar`. If
 you use a standalone AAR instead of the Gradle dependency, add the JNA AAR to your app's
 dependencies yourself.

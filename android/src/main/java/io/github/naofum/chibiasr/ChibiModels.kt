@@ -86,11 +86,21 @@ class ChibiModelStore(
      * [modelsDir] first when missing or corrupt. This is a blocking call:
      * invoke it on an IO thread. [onProgress] receives (downloaded, total).
      *
+     * [isCancelled] is polled between network chunks and before verification;
+     * when it returns true, the partial download is deleted and a
+     * [java.util.concurrent.CancellationException] is thrown. (That type is
+     * the same as `kotlinx.coroutines.CancellationException` on the JVM.)
+     *
      * @throws IOException on network errors or size / SHA-256 mismatch.
+     * @throws java.util.concurrent.CancellationException when cancelled.
      */
     @JvmOverloads
     @Throws(IOException::class)
-    fun ensureModel(spec: ChibiModelSpec, onProgress: (Long, Long) -> Unit = { _, _ -> }): File {
+    fun ensureModel(
+        spec: ChibiModelSpec,
+        onProgress: (Long, Long) -> Unit = { _, _ -> },
+        isCancelled: () -> Boolean = { false },
+    ): File {
         val target = fileFor(spec)
         if (verify(spec)) return target
 
@@ -103,10 +113,11 @@ class ChibiModelStore(
             connectTimeout = 20_000
             readTimeout = 30_000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "chibi-asr-android/0.1.0 (Android)")
+            setRequestProperty("User-Agent", "chibi-asr-android/0.1.1 (Android)")
             setRequestProperty("Accept", "*/*")
         }
         try {
+            if (isCancelled()) throw java.util.concurrent.CancellationException("cancelled")
             connection.connect()
             val code = connection.responseCode
             if (code !in 200..299) throw IOException("HTTP_$code")
@@ -118,6 +129,7 @@ class ChibiModelStore(
                 FileOutputStream(part).use { output ->
                     val buffer = ByteArray(128 * 1024)
                     while (true) {
+                        if (isCancelled()) throw java.util.concurrent.CancellationException("cancelled")
                         val read = input.read(buffer)
                         if (read < 0) break
                         output.write(buffer, 0, read)
@@ -132,6 +144,7 @@ class ChibiModelStore(
                     output.fd.sync()
                 }
             }
+            if (isCancelled()) throw java.util.concurrent.CancellationException("cancelled")
             if (part.length() != spec.sizeBytes) {
                 throw IOException("SIZE_MISMATCH ${part.length()} != ${spec.sizeBytes}")
             }
@@ -147,6 +160,7 @@ class ChibiModelStore(
             return target
         } catch (e: Throwable) {
             part.delete()
+            if (e is java.util.concurrent.CancellationException) throw e
             throw if (e is IOException) e else IOException(e.message ?: e.javaClass.simpleName, e)
         } finally {
             runCatching { connection.disconnect() }

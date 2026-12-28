@@ -33,7 +33,7 @@ android {
 }
 
 group = "io.github.naofum"
-version = "0.1.0"
+version = "0.1.1"
 
 dependencies {
     // JNA supplies libjnidispatch.so for Android; the bridge itself is in jniLibs.
