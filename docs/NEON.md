@@ -8,7 +8,8 @@ The WebAssembly and scalar paths are untouched, and `armeabi-v7a` / `x86_64` kee
 the scalar fallbacks.
 
 Each modified upstream file starts with a notice that it was modified for
-chibi-asr-android. Modified files:
+chibi-runtime-android (formerly chibi-asr-android). The same shared kernels are used
+by chibi-asr, chibi-yomi and chibi-tts. Modified files:
 
 | File | NEON additions |
 | --- | --- |
@@ -25,10 +26,16 @@ chibi-asr-android. Modified files:
   products of `integer.rs` are not used by chibi-asr and are unchanged. `layer_norm`,
   `gelu`, `silu`, `glu`, `softmax` use the same operations in the same order as the
   scalar / WASM versions (softmax sums four lanes like the WASM path).
+- **Not covered**: chibi-yomi and chibi-tts use `chibi_core::integer::Matrix` for Q4_1
+  weights; its integer path (used on non-wasm targets) is not NEON-ported yet and runs
+  the upstream scalar implementation on Android. TTS also has its own scalar
+  `fastmath.rs`, `fft.rs`, `ops.rs` and `signal.rs`. The measured TTS int4 speed on
+  SHARP SH-52F is about 0.31 s for 1.69 s of audio (5.3× real time) in the file-based
+  device test, so these remain optional optimizations.
 - **No extra build flags**: NEON is part of the `aarch64-linux-android` baseline, so the
   existing `tools/build-native.*` scripts need no changes.
 - **No extra memory**: the kernels work on the existing buffers; heap live/peak figures
-  are unchanged.
+  for ASR are unchanged.
 - **Host tests** (`cargo test --release`) run on x86_64 and exercise the scalar path; the
   NEON code is compile-checked by the Android build and verified on a device with the
   instrumented tests.

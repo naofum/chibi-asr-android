@@ -29,9 +29,9 @@ $clang = Join-Path $bin $(if ($env:OS -eq "Windows_NT") { "clang.exe" } else { "
 if (-not (Test-Path $clang)) { throw "clang not found: $clang" }
 
 $targets = @(
-    @{ Triple = "aarch64-linux-android";   Abi = "arm64-v8a";   ClangTarget = "aarch64-linux-android$Api";   Out = "libchibi_asr.so" },
-    @{ Triple = "armv7-linux-androideabi"; Abi = "armeabi-v7a"; ClangTarget = "armv7a-linux-androideabi$Api"; Out = "libchibi_asr.so" },
-    @{ Triple = "x86_64-linux-android";    Abi = "x86_64";      ClangTarget = "x86_64-linux-android$Api";    Out = "libchibi_asr.so" }
+    @{ Triple = "aarch64-linux-android";   Abi = "arm64-v8a";   ClangTarget = "aarch64-linux-android$Api";   Out = "libchibi_runtime.so" },
+    @{ Triple = "armv7-linux-androideabi"; Abi = "armeabi-v7a"; ClangTarget = "armv7a-linux-androideabi$Api"; Out = "libchibi_runtime.so" },
+    @{ Triple = "x86_64-linux-android";    Abi = "x86_64";      ClangTarget = "x86_64-linux-android$Api";    Out = "libchibi_runtime.so" }
 )
 
 foreach ($t in $targets) {
@@ -44,7 +44,7 @@ foreach ($t in $targets) {
     Write-Host "Building $($t.Triple) ($($t.Abi))..."
     Push-Location $root
     try {
-        & cargo build --release --locked --target $t.Triple -p chibi-asr-bridge
+        & cargo build --release --locked --target $t.Triple -p chibi-runtime-bridge
         if ($LASTEXITCODE -ne 0) { throw "cargo build failed for $($t.Triple)" }
     } finally {
         Pop-Location

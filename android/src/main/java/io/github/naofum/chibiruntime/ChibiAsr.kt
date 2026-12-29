@@ -1,34 +1,19 @@
-package io.github.naofum.chibiasr
+package io.github.naofum.chibiruntime
 
-import com.sun.jna.Library
-import com.sun.jna.Native
 import com.sun.jna.Pointer
 import org.json.JSONObject
 import java.io.IOException
 
 /**
- * JNA binding to the Rust C ABI bridge (`libchibi_asr.so`), built from
- * `bridge/` and `upstream/crates/{core,asr}` (chibi-runtime, Apache-2.0).
+ * JNA binding to the chibi-asr part of the Rust C ABI bridge
+ * (`libchibi_runtime.so`), built from `bridge/` and
+ * `upstream/crates/{core,asr}` (chibi-runtime, Apache-2.0).
  *
  * The native engine is single-threaded (it uses `Rc` internally): create an
  * engine and its listeners and use them from one dedicated thread at a time.
  * An engine can outlive its listeners or vice versa; the model stays loaded
  * until both are closed.
  */
-internal interface ChibiAsrLibrary : Library {
-    fun chibi_engine_new(path: String): Pointer?
-    fun chibi_engine_free(engine: Pointer)
-    fun chibi_recognize(engine: Pointer, samples: ShortArray, len: Int): Pointer?
-    fun chibi_listen_new(engine: Pointer, pauseSec: Float): Pointer?
-    fun chibi_listen_free(listener: Pointer)
-    fun chibi_listen_push(listener: Pointer, samples: ShortArray, len: Int): Pointer?
-    fun chibi_listen_finish(listener: Pointer): Pointer?
-    fun chibi_last_error(): Pointer
-    fun chibi_string_free(text: Pointer)
-    fun chibi_heap_live(): Long
-    fun chibi_heap_peak(): Long
-    fun chibi_heap_reset_peak()
-}
 
 /** Parsed `recognize` output: display text, kana reading, CTC text and frames. */
 data class ChibiRecognitionResult(
@@ -65,7 +50,7 @@ data class ChibiListenResult(
  * keep the native model alive until they are closed too.
  */
 class ChibiAsrEngine(modelPath: String) : AutoCloseable {
-    private val lib: ChibiAsrLibrary = loadLibrary()
+    private val lib: ChibiRuntimeLibrary = ChibiNative.library()
     private var handle: Pointer?
 
     /** Time spent reading the GGUF file and building the model, in ms. */
@@ -76,7 +61,7 @@ class ChibiAsrEngine(modelPath: String) : AutoCloseable {
         val pointer = lib.chibi_engine_new(modelPath)
         loadTimeMs = (System.nanoTime() - started) / 1_000_000L
         if (pointer == null) {
-            throw IOException("chibi engine load failed: ${lastError(lib)}")
+            throw IOException("chibi engine load failed: ${ChibiNative.lastError(lib)}")
         }
         handle = pointer
     }
@@ -100,8 +85,8 @@ class ChibiAsrEngine(modelPath: String) : AutoCloseable {
     /** Raw JSON of `recognize` (includes candidates and per-stage timings). */
     fun recognizeJson(samples: ShortArray): String {
         val engine = handle ?: throw IllegalStateException("engine closed")
-        return consume(lib, lib.chibi_recognize(engine, samples, samples.size))
-            ?: throw IOException("chibi recognize failed: ${lastError(lib)}")
+        return ChibiNative.consume(lib, lib.chibi_recognize(engine, samples, samples.size))
+            ?: throw IOException("chibi recognize failed: ${ChibiNative.lastError(lib)}")
     }
 
     /**
@@ -112,7 +97,7 @@ class ChibiAsrEngine(modelPath: String) : AutoCloseable {
     fun newListener(pauseSec: Float = 0f): ChibiAsrListener {
         val engine = handle ?: throw IllegalStateException("engine closed")
         val pointer = lib.chibi_listen_new(engine, pauseSec)
-            ?: throw IOException("chibi listener creation failed: ${lastError(lib)}")
+            ?: throw IOException("chibi listener creation failed: ${ChibiNative.lastError(lib)}")
         return ChibiAsrListener(this, pointer)
     }
 
@@ -130,36 +115,9 @@ class ChibiAsrEngine(modelPath: String) : AutoCloseable {
         lib.chibi_engine_free(engine)
     }
 
-    internal fun lib(): ChibiAsrLibrary = lib
+    internal fun lib(): ChibiRuntimeLibrary = lib
 
     companion object {
-        private const val LIBRARY_NAME = "chibi_asr"
-
-        @Volatile
-        private var instance: ChibiAsrLibrary? = null
-
-        @Synchronized
-        internal fun loadLibrary(): ChibiAsrLibrary {
-            instance?.let { return it }
-            val loaded = Native.load(LIBRARY_NAME, ChibiAsrLibrary::class.java)
-            instance = loaded
-            return loaded
-        }
-
-        internal fun consume(lib: ChibiAsrLibrary, pointer: Pointer?): String? {
-            if (pointer == null) return null
-            return try {
-                pointer.getString(0, "UTF-8")
-            } finally {
-                lib.chibi_string_free(pointer)
-            }
-        }
-
-        internal fun lastError(lib: ChibiAsrLibrary): String {
-            val pointer = lib.chibi_last_error()
-            return consume(lib, pointer) ?: "unknown error"
-        }
-
         internal fun parseUtterance(json: JSONObject): ChibiUtterance = ChibiUtterance(
             text = json.optString("text", "").ifEmpty {
                 json.optString("sel", "").ifEmpty { json.optString("ctc", "") }
@@ -203,15 +161,15 @@ class ChibiAsrListener internal constructor(
 
     fun push(samples: ShortArray): ChibiListenResult {
         val listener = handle ?: throw IllegalStateException("listener closed")
-        val raw = ChibiAsrEngine.consume(lib, lib.chibi_listen_push(listener, samples, samples.size))
-            ?: throw IOException("chibi listen push failed: ${ChibiAsrEngine.lastError(lib)}")
+        val raw = ChibiNative.consume(lib, lib.chibi_listen_push(listener, samples, samples.size))
+            ?: throw IOException("chibi listen push failed: ${ChibiNative.lastError(lib)}")
         return ChibiAsrEngine.parseListen(raw)
     }
 
     fun finish(): ChibiListenResult {
         val listener = handle ?: throw IllegalStateException("listener closed")
-        val raw = ChibiAsrEngine.consume(lib, lib.chibi_listen_finish(listener))
-            ?: throw IOException("chibi listen finish failed: ${ChibiAsrEngine.lastError(lib)}")
+        val raw = ChibiNative.consume(lib, lib.chibi_listen_finish(listener))
+            ?: throw IOException("chibi listen finish failed: ${ChibiNative.lastError(lib)}")
         return ChibiAsrEngine.parseListen(raw)
     }
 

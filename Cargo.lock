@@ -24,17 +24,37 @@ dependencies = [
 ]
 
 [[package]]
-name = "chibi-asr-bridge"
+name = "chibi-core"
+version = "0.1.0"
+
+[[package]]
+name = "chibi-runtime-bridge"
 version = "0.1.0"
 dependencies = [
  "chibi-asr",
  "chibi-core",
+ "chibi-tts",
+ "chibi-yomi",
  "serde_json",
 ]
 
 [[package]]
-name = "chibi-core"
+name = "chibi-tts"
 version = "0.1.0"
+dependencies = [
+ "chibi-core",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "chibi-yomi"
+version = "0.1.0"
+dependencies = [
+ "chibi-core",
+ "serde_json",
+ "wasm-bindgen",
+]
 
 [[package]]
 name = "itoa"

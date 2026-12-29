@@ -1,4 +1,4 @@
-package io.github.naofum.chibiasr
+package io.github.naofum.chibiruntime
 
 import android.content.Context
 import java.io.File
@@ -10,11 +10,11 @@ import java.security.MessageDigest
 import java.util.Locale
 
 /**
- * One pinned GGUF model file from `simulacra-inc/chibi-asr` on Hugging Face
- * (Apache-2.0). Model files are not bundled with the library.
+ * One pinned model or dictionary file from simulacra-inc's Hugging Face
+ * repositories (Apache-2.0). Model files are not bundled with the library.
  */
 data class ChibiModelSpec(
-    /** Short id: `"int8"` or `"int4"`. */
+    /** Short id: `"int8"`, `"int4"` or `"words"`. */
     val id: String,
     val fileName: String,
     val url: String,
@@ -23,7 +23,7 @@ data class ChibiModelSpec(
 )
 
 /**
- * The runtime GGUF files pinned by chibi-runtime's `js/catalog.mjs` at
+ * The chibi-asr GGUF files pinned by chibi-runtime's `js/catalog.mjs` at
  * commit 5108208f... (Hugging Face revision bee9f64...).
  *
  * - [INT8]: 30.0 MB, default (slightly faster on scalar CPU kernels)
@@ -59,8 +59,83 @@ object ChibiModelCatalog {
 }
 
 /**
- * Downloads, SHA-256-verifies and stores the chibi-asr GGUF models in
- * app-private storage (`filesDir/models/chibi` by default).
+ * The chibi-yomi model files pinned at Hugging Face revision d76d99c...
+ * (int4 is upstream's default). [WORDS] is the English word dictionary that
+ * upstream's yomi loader applies with `set_dictionary`.
+ */
+object ChibiYomiModelCatalog {
+    const val REPOSITORY = "simulacra-inc/chibi-yomi"
+    const val REVISION = "d76d99c3c193db5bdd3086cb1723e80fb70749fd"
+    private const val BASE_URL = "https://huggingface.co/$REPOSITORY/resolve/$REVISION"
+
+    val INT8 = ChibiModelSpec(
+        id = "int8",
+        fileName = "chibi-yomi-int8.gguf",
+        url = "$BASE_URL/chibi-runtime/chibi-yomi-int8.gguf",
+        sizeBytes = 11_232_544L,
+        sha256 = "340682bf27f951d72f36e963c93589c1267a05eaee698f82f9c539dc345feebc",
+    )
+
+    val INT4 = ChibiModelSpec(
+        id = "int4",
+        fileName = "chibi-yomi-int4.gguf",
+        url = "$BASE_URL/chibi-runtime/chibi-yomi-int4.gguf",
+        sizeBytes = 6_764_960L,
+        sha256 = "a3257c28c7c8666c9918bcd59e9865098d94382af58bb515198816bade85a873",
+    )
+
+    val WORDS = ChibiModelSpec(
+        id = "words",
+        fileName = "chibi-yomi-words.tsv",
+        url = "$BASE_URL/words.tsv",
+        sizeBytes = 193_974L,
+        sha256 = "81fe65501b38d1428b8b23b721163d4cd80a2add9789f30fa1b66f799c0e5c3e",
+    )
+
+    val all: List<ChibiModelSpec> = listOf(INT8, INT4)
+
+    val default: ChibiModelSpec get() = INT4
+
+    fun byId(id: String): ChibiModelSpec? =
+        all.firstOrNull { it.id.equals(id, ignoreCase = true) }
+}
+
+/**
+ * The chibi-tts model files pinned at Hugging Face revision f1d97065...
+ * (int4 is upstream's default). The voice model is used with chibi-yomi.
+ */
+object ChibiTtsModelCatalog {
+    const val REPOSITORY = "simulacra-inc/chibi-tts"
+    const val REVISION = "f1d97065f3bd87586e2af41aef24e9acc8569c95"
+    private const val BASE_URL = "https://huggingface.co/$REPOSITORY/resolve/$REVISION/chibi-runtime"
+
+    val INT8 = ChibiModelSpec(
+        id = "int8",
+        fileName = "chibi-tts-int8.gguf",
+        url = "$BASE_URL/chibi-tts-int8.gguf",
+        sizeBytes = 5_050_656L,
+        sha256 = "38b778d93e4defa6567f4ecf976be129b7e39ae456b16996d4a2fe670a248b66",
+    )
+
+    val INT4 = ChibiModelSpec(
+        id = "int4",
+        fileName = "chibi-tts-int4.gguf",
+        url = "$BASE_URL/chibi-tts-int4.gguf",
+        sizeBytes = 3_100_096L,
+        sha256 = "1679d028b8a70e3fe5838b1b96be94ec3f97dd375dfd7122b038b9cdd1004fe2",
+    )
+
+    val all: List<ChibiModelSpec> = listOf(INT8, INT4)
+
+    val default: ChibiModelSpec get() = INT4
+
+    fun byId(id: String): ChibiModelSpec? =
+        all.firstOrNull { it.id.equals(id, ignoreCase = true) }
+}
+
+/**
+ * Downloads, SHA-256-verifies and stores chibi-runtime models (GGUF) and
+ * dictionaries in app-private storage (`filesDir/models/chibi` by default).
  */
 class ChibiModelStore(
     context: Context,
@@ -113,7 +188,7 @@ class ChibiModelStore(
             connectTimeout = 20_000
             readTimeout = 30_000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "chibi-asr-android/0.2.0 (Android)")
+            setRequestProperty("User-Agent", "chibi-runtime-android/0.3.0 (Android)")
             setRequestProperty("Accept", "*/*")
         }
         try {
@@ -167,16 +242,21 @@ class ChibiModelStore(
         }
     }
 
-    /** Deletes the installed model file (and any partial download). */
+    /** Deletes the installed model or dictionary file (and any partial download). */
     fun delete(spec: ChibiModelSpec): Boolean {
         File(modelsDir, "${spec.fileName}.part").delete()
         return fileFor(spec).delete()
     }
 
-    fun installedBytes(): Long =
-        ChibiModelCatalog.all.sumOf { spec -> fileFor(spec).let { if (it.isFile) it.length() else 0L } }
+    /** Bytes of every pinned chibi-runtime model and dictionary currently stored. */
+    fun installedBytes(): Long = allSpecs.sumOf { spec ->
+        fileFor(spec).let { if (it.isFile) it.length() else 0L }
+    }
 
     companion object {
+        val allSpecs: List<ChibiModelSpec> =
+            ChibiModelCatalog.all + ChibiYomiModelCatalog.all + ChibiYomiModelCatalog.WORDS + ChibiTtsModelCatalog.all
+
         fun sha256(file: File): String {
             val digest = MessageDigest.getInstance("SHA-256")
             file.inputStream().use { input ->

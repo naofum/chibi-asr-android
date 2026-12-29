@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    namespace = "io.github.naofum.chibiasr"
+    namespace = "io.github.naofum.chibiruntime"
     compileSdk = 37
     compileSdkMinor = 2
 
@@ -33,7 +33,7 @@ android {
 }
 
 group = "io.github.naofum"
-version = "0.2.0"
+version = "0.3.0"
 
 dependencies {
     // JNA supplies libjnidispatch.so for Android; the bridge itself is in jniLibs.

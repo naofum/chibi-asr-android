@@ -1,6 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["upstream/crates/core", "upstream/crates/asr", "bridge"]
+members = [
+    "upstream/crates/core",
+    "upstream/crates/asr",
+    "upstream/crates/yomi",
+    "upstream/crates/tts",
+    "bridge",
+]
 
 [workspace.package]
 version = "0.1.0"

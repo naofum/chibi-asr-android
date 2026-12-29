@@ -1,4 +1,4 @@
-package io.github.naofum.chibiasr
+﻿package io.github.naofum.chibiruntime
 
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4

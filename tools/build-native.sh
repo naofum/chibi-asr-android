@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds libchibi_asr.so for the three Android ABIs and copies them into the
-# Android library module. Requires rustup targets and an Android NDK r26+.
+# Builds libchibi_runtime.so for the three Android ABIs and copies them into
+# the Android library module. Requires rustup targets and an Android NDK r26+.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -37,9 +37,9 @@ for entry in "${targets[@]}"; do
   export "CARGO_TARGET_${env_name}_LINKER=$clang"
   export "CARGO_TARGET_${env_name}_RUSTFLAGS=-C link-arg=--target=$clang_target"
   echo "Building $triple ($abi)..."
-  (cd "$root" && cargo build --release --locked --target "$triple" -p chibi-asr-bridge)
+  (cd "$root" && cargo build --release --locked --target "$triple" -p chibi-runtime-bridge)
   dest="$root/android/src/main/jniLibs/$abi"
   mkdir -p "$dest"
-  cp "$root/target/$triple/release/libchibi_asr.so" "$dest/libchibi_asr.so"
-  echo "  -> android/src/main/jniLibs/$abi/libchibi_asr.so"
+  cp "$root/target/$triple/release/libchibi_runtime.so" "$dest/libchibi_runtime.so"
+  echo "  -> android/src/main/jniLibs/$abi/libchibi_runtime.so"
 done

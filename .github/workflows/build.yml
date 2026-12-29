@@ -50,22 +50,22 @@ jobs:
           ./tools/build-native.sh
 
       - name: JVM unit tests and AAR
-        run: ./gradlew :chibi-asr-android:testDebugUnitTest :chibi-asr-android:assembleRelease --no-daemon
+        run: ./gradlew :chibi-runtime-android:testDebugUnitTest :chibi-runtime-android:assembleRelease --no-daemon
 
       - name: Upload AAR
         uses: actions/upload-artifact@v4
         with:
-          name: chibi-asr-android-release
+          name: chibi-runtime-android-release
           path: android/build/outputs/aar/*.aar
 
       - name: Name release asset
         if: startsWith(github.ref, 'refs/tags/v')
-        run: cp android/build/outputs/aar/chibi-asr-android-release.aar "chibi-asr-android-${GITHUB_REF_NAME}.aar"
+        run: cp android/build/outputs/aar/chibi-runtime-android-release.aar "chibi-runtime-android-${GITHUB_REF_NAME}.aar"
 
       - name: Attach AAR to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          name: chibi-asr-android ${{ github.ref_name }}
+          name: chibi-runtime-android ${{ github.ref_name }}
           generate_release_notes: true
-          files: chibi-asr-android-${{ github.ref_name }}.aar
+          files: chibi-runtime-android-${{ github.ref_name }}.aar

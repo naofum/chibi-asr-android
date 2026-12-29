@@ -19,6 +19,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "chibi-asr-android-root"
-include(":chibi-asr-android")
-project(":chibi-asr-android").projectDir = file("android")
+rootProject.name = "chibi-runtime-android-root"
+include(":chibi-runtime-android")
+project(":chibi-runtime-android").projectDir = file("android")
