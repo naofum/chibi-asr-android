@@ -1,5 +1,7 @@
 ﻿# chibi-runtime-android
 
+[![JitPack](https://jitpack.io/v/naofum/chibi-runtime-android.svg)](https://jitpack.io/#naofum/chibi-runtime-android)
+
 An unofficial Android native port of [chibi-runtime](https://github.com/simulacra-inc/chibi-runtime)
 (formerly `chibi-asr-android` at v0.2.0): the Rust WebAssembly runtimes for the chibi models on
 Android, with a Kotlin/JNA API.
@@ -20,15 +22,19 @@ Model files are downloaded from Hugging Face at runtime and are not included in 
   prompt formatting (`{card}`/`{text}` template ported from `js/llm.mjs`), greedy/sampling
   replies and token streaming.
 
-## Status (v0.4.1)
+## Status (v0.4.2)
 
-- **v0.4.1** completes the NEON port (Q4_1 `integer.rs`, TTS FFT, TTS/yomi softmax) after
-  v0.4.0 added chibi-llm (and v0.3.0 added yomi and TTS after the v0.2.0
-  `chibi-asr-android` rename). The Gradle coordinate is
-  `io.github.naofum:chibi-runtime-android:0.4.1`, the Kotlin package is
-  `io.github.naofum.chibiruntime`, the native library is `libchibi_runtime.so`, and the Android
-  module is `:chibi-runtime-android`. The ASR API classes (`ChibiAsrEngine`, `ChibiAsrListener`,
-  `ChibiModelCatalog`, `ChibiModelStore`, ...) keep their names.
+- **v0.4.2** adds JitPack publishing (`maven-publish` + `jitpack.yml`; no library API or
+  native changes from v0.4.1, only the model-download `User-Agent` version). JitPack
+  coordinates are `com.github.naofum:chibi-runtime-android:<tag>` (for example
+  `v0.4.2` or `main-SNAPSHOT`). **v0.4.1** completed the NEON port (Q4_1 `integer.rs`,
+  TTS FFT, TTS/yomi softmax) after v0.4.0 added chibi-llm (and v0.3.0 added yomi and TTS
+  after the v0.2.0 `chibi-asr-android` rename). For local composite builds and the GitHub
+  Release AAR the Gradle coordinate remains `io.github.naofum:chibi-runtime-android:0.4.2`;
+  the Kotlin package is `io.github.naofum.chibiruntime`, the native library is
+  `libchibi_runtime.so`, and the Android module is `:chibi-runtime-android`. The ASR API
+  classes (`ChibiAsrEngine`, `ChibiAsrListener`, `ChibiModelCatalog`, `ChibiModelStore`, ...)
+  keep their names.
 - **Supported ABIs**: `arm64-v8a` (tested on a device; NEON kernels), `armeabi-v7a`, `x86_64`
   (built; scalar fallback kernels, not yet run on real hardware/emulator). Prebuilt `.so` files
   are committed under `android/src/main/jniLibs/`:
@@ -99,7 +105,38 @@ files) and `installedBytes()` cover every model and the dictionary.
 
 ## Usage
 
-### Gradle dependency
+### Gradle dependency (JitPack)
+
+Add JitPack to `settings.gradle.kts` (next to `google()` and `mavenCentral()`) and depend on
+the release tag, a commit hash or `main-SNAPSHOT`:
+
+```kotlin
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven {
+            url = uri("https://jitpack.io")
+            content { includeGroup("com.github.naofum") }
+        }
+    }
+}
+
+dependencies {
+    implementation("com.github.naofum:chibi-runtime-android:v0.4.2")
+}
+```
+
+`jitpack.yml` runs `./gradlew :chibi-runtime-android:publishReleasePublicationToMavenLocal -x test`
+with OpenJDK 21. The prebuilt `libchibi_runtime.so` files for the three ABIs are committed in
+the repository, so JitPack needs no Rust or Android NDK; only the Android SDK and Gradle
+wrapper are used. The JitPack AAR's POM depends on JNA (`net.java.dev.jna:jna:5.18.1@aar`,
+`api`) and `kotlin-stdlib`, so `google()` and `mavenCentral()` must also be in the repository
+list. The published `com.github.naofum:chibi-runtime-android` group/artifact is declared by
+the `release` Maven publication; local `publishToMavenLocal` uses the same coordinates (with
+the project version when not running on JitPack).
+
+### Composite build (development)
 
 During development, include this repository as a composite build in your `settings.gradle.kts`:
 
@@ -111,7 +148,7 @@ and depend on it:
 
 ```kotlin
 dependencies {
-    implementation("io.github.naofum:chibi-runtime-android:0.4.1")
+    implementation("io.github.naofum:chibi-runtime-android:0.4.2")
 }
 ```
 
@@ -320,6 +357,9 @@ export ANDROID_NDK_HOME=/path/to/android-ndk   # r26+ (tested 28.2.13676358)
 # AAR and unit tests
 ./gradlew :chibi-runtime-android:testDebugUnitTest :chibi-runtime-android:assembleRelease
 # -> android/build/outputs/aar/chibi-runtime-android-release.aar
+
+# Local Maven publication (same com.github.naofum coordinates as JitPack, version 0.4.2 locally)
+./gradlew :chibi-runtime-android:publishReleasePublicationToMavenLocal
 ```
 
 - The build scripts discover the NDK from `ANDROID_NDK_HOME`, `ANDROID_HOME`/`ANDROID_SDK_ROOT`
@@ -351,8 +391,9 @@ export ANDROID_NDK_HOME=/path/to/android-ndk   # r26+ (tested 28.2.13676358)
 upstream/                  # chibi-runtime crates/core (NEON additions), asr, yomi, tts, llm (unmodified)
   CHIBI_RUNTIME_COMMIT     # pinned upstream commit
   LICENSE                  # Apache-2.0 (upstream)
+jitpack.yml                # JitPack build configuration (OpenJDK 21, publishReleasePublicationToMavenLocal)
 bridge/                    # C ABI wrapper (libchibi_runtime.so): common, asr, yomi, tts, llm
-android/                   # Android library module "chibi-runtime-android"
+android/                   # Android library module "chibi-runtime-android" (maven-publish)
   src/main/java/...        # Kotlin/JNA API (ChibiAsr*, ChibiYomi*, ChibiTts*, ChibiLlm*), model catalog/store
   src/main/jniLibs/        # prebuilt libchibi_runtime.so (arm64-v8a, armeabi-v7a, x86_64)
   src/test/                # JVM unit tests and tts/llm_golden.json (upstream JS golden vectors)
