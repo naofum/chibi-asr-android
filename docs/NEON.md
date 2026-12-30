@@ -2,10 +2,11 @@
 
 The upstream runtime ships hand-written SIMD kernels for WebAssembly (`wasm32` +
 `simd128` / `relaxed-simd`). On Android those are compiled out and the scalar fallbacks
-are used. Since v0.2.0 this repository adds AArch64 NEON ports of the hot kernels to the
-vendored `upstream/crates/core` sources, guarded by `#[cfg(target_arch = "aarch64")]`.
-The WebAssembly and scalar paths are untouched, and `armeabi-v7a` / `x86_64` keep using
-the scalar fallbacks.
+would be used. Since v0.2.0 this repository adds AArch64 NEON ports of the kernels,
+guarded by `#[cfg(target_arch = "aarch64")]`. v0.4.1 completes the port: every hand-written
+WASM SIMD kernel in the vendored crates has an AArch64 NEON counterpart (shared core,
+chibi-yomi softmax and the chibi-tts FFT/softmax). The WebAssembly and scalar paths are
+untouched, and `armeabi-v7a` / `x86_64` keep using the scalar fallbacks.
 
 Each modified upstream file starts with a notice that it was modified for
 chibi-runtime-android (formerly chibi-asr-android). The same shared kernels are used
@@ -17,30 +18,39 @@ by chibi-asr, chibi-yomi, chibi-tts and chibi-llm. Modified files:
 | `upstream/crates/core/src/weights.rs` | `Weights::values16` for Q8_0 (sign-extend 16 × i8 → f32 × scale) and Q4_1 (extract 16 × 4-bit nibbles → f32 × scale + min, fused) |
 | `upstream/crates/core/src/linear.rs` | 4 × 16 (and 1–3 × 16) FMA micro-kernel `block_neon::<N>`, 4 × 4 transpose `transposed`, dispatched from `columns` |
 | `upstream/crates/core/src/ops.rs` | `layer_norm4_neon` (four rows, one per lane, same additions as scalar), `gelu` / `silu` / `glu` via `erf4` / `exp4`, `softmax` / `log_softmax` (`exp_negative4`, `exp_sum`), `dot` (two 4-lane accumulators), `add`, `add_scaled` |
+| `upstream/crates/core/src/integer.rs` (v0.4.1) | NEON `round` (nearest-even quantization of a 32-value block into 4-byte groups, lane sums) and NEON Q4_1 `tile` (four rows at a time via `vmull_s8` / `vpaddlq_s16` / `vpaddq_s32`; exact integer dot products, then the same float32 scale/minimum operations in the same order without FMA) |
+| `upstream/crates/tts/src/fft.rs` (v0.4.1) | NEON radix-2 stages mirroring the WASM SIMD module (`vuzpq_f32` / `vzip1q_f32` / `vzip2q_f32` for the first stage, 64-bit `vtrn1q` / `vtrn2q` for the second, same butterfly operations in the same order without FMA) |
+| `upstream/crates/tts/src/ops.rs` (v0.4.1) | NEON `softmax` / `exp_negative4` mirroring the WASM SIMD version (four-lane sum; tail values divided by the sum) |
+| `upstream/crates/yomi/src/ops.rs` (v0.4.1) | NEON `softmax` / `exp_negative4`, same as tts |
 
 ## Notes
 
 - **Fused multiply-adds**: `block_neon` and the Q4_1 `values16` path use `vfmaq_f32`
   (like the upstream `relaxed-simd` build uses `f32x4_relaxed_madd`). Floating-point
-  results can therefore differ from the scalar fallback in the last bits; the integer
-  products of `integer.rs` are not used by chibi-asr and are unchanged. `layer_norm`,
+  results can therefore differ from the scalar fallback in the last bits. `layer_norm`,
   `gelu`, `silu`, `glu`, `softmax` use the same operations in the same order as the
   scalar / WASM versions (softmax sums four lanes like the WASM path).
-- **Not covered**: chibi-yomi and chibi-tts use `chibi_core::integer::Matrix` for Q4_1
-  weights; its integer path (used on non-wasm targets) is not NEON-ported yet and runs
-  the upstream scalar implementation on Android. TTS also has its own scalar
-  `fastmath.rs`, `fft.rs`, `ops.rs` and `signal.rs`. The measured TTS int4 speed on
-  SHARP SH-52F is about 0.31 s for 1.69 s of audio (5.3× real time) in the file-based
-  device test, so these remain optional optimizations. The int4 chibi-llm model (Q4
-  weights on the shared `Weights`/`linear` path) generated about 76–79 ms per token in
-  the device test.
+- **Exact integer / FFT paths**: the Q4_1 `integer.rs` NEON path adds integer products
+  exactly and keeps the scalar float32 scale/minimum order (no FMA), and the TTS FFT
+  NEON path keeps the scalar butterfly order (no FMA); both are bit-identical to the
+  scalar build. TTS/yomi softmax intentionally follows the upstream WASM SIMD lane-sum
+  order, which can differ from the scalar path in the last bits (TTS audio peak changed
+  from 0.848 to 0.892; disabling only the softmax NEON path restored the exact scalar
+  peak).
+- **Remaining scalar code on aarch64**: upstream has no explicit SIMD for the TTS
+  `signal.rs` / local `fastmath.rs` (branch-free `sin_cos` / `ln` used by the pulse
+  train and filter loops, left to the compiler) or for `tts/ops.rs`'s `depthwise` /
+  `transposed` / `kernels`; these remain scalar. `armeabi-v7a` and `x86_64` keep the
+  upstream scalar paths (no 32-bit NEON or x86 SIMD ports).
 - **No extra build flags**: NEON is part of the `aarch64-linux-android` baseline, so the
   existing `tools/build-native.*` scripts need no changes.
 - **No extra memory**: the kernels work on the existing buffers; heap live/peak figures
   for ASR are unchanged.
 - **Host tests** (`cargo test --release`) run on x86_64 and exercise the scalar path; the
   NEON code is compile-checked by the Android build and verified on a device with the
-  instrumented tests.
+  instrumented tests (the core unit tests also run on an arm64 device test binary).
+- **Size**: v0.4.1 `libchibi_runtime.so` arm64-v8a is 1,177,696 bytes (+4,168 bytes over
+  v0.4.0); armeabi-v7a 895,620 and x86_64 1,253,984 bytes are unchanged.
 
 ## Measured results (SHARP SH-52F, Android 16, arm64-v8a)
 
@@ -73,3 +83,19 @@ the test app). Ranges cover repeated runs on the same device.
   encoder GEMMs and the decoder's per-step weight expansion.
 - These numbers are from a single run each (file-based tests); small (±5 %) variation
   between runs is normal.
+
+### v0.4.1: chibi-yomi, chibi-tts and chibi-llm (same SHARP SH-52F, int4 models)
+
+| Metric | Before (v0.4.0, scalar local SIMD paths) | After (v0.4.1, NEON) | Speed-up |
+| --- | ---: | ---: | ---: |
+| TTS `speak("今日はいい天気ですね。")` | 318 ms (5.3× real time) | 183–184 ms (about 9.2× real time) | 1.7× |
+| TTS audio samples / phonemes | 40,448 / same | 40,448 / same | — |
+| yomi `read` + `readLayer1` (approximate, log timestamps) | ~75–76 ms each | ~40 ms each | ~1.9× |
+
+- TTS peak changed from 0.84843343 to 0.89223075 with NEON softmax enabled (the upstream
+  WASM SIMD softmax summation order); disabling only that NEON softmax path restored the
+  exact scalar peak 0.84843343 at 185 ms, confirming the Q4 integer and FFT NEON paths
+  are bit-identical to scalar.
+- Yomi readings and layer 1 JSON are identical to v0.4.0 (now asserted exactly in the
+  device test). ASR and LLM timings are unchanged within run-to-run variation (ASR int8
+  recognize 732–744 ms, LLM int4 prefill 57 tokens 276 ms, about 75–79 ms per token).

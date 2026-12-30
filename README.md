@@ -20,42 +20,48 @@ Model files are downloaded from Hugging Face at runtime and are not included in 
   prompt formatting (`{card}`/`{text}` template ported from `js/llm.mjs`), greedy/sampling
   replies and token streaming.
 
-## Status (v0.4.0)
+## Status (v0.4.1)
 
-- **v0.4.0** adds chibi-llm to the Android port (v0.3.0 added yomi and TTS after the v0.2.0
+- **v0.4.1** completes the NEON port (Q4_1 `integer.rs`, TTS FFT, TTS/yomi softmax) after
+  v0.4.0 added chibi-llm (and v0.3.0 added yomi and TTS after the v0.2.0
   `chibi-asr-android` rename). The Gradle coordinate is
-  `io.github.naofum:chibi-runtime-android:0.4.0`, the Kotlin package is
+  `io.github.naofum:chibi-runtime-android:0.4.1`, the Kotlin package is
   `io.github.naofum.chibiruntime`, the native library is `libchibi_runtime.so`, and the Android
   module is `:chibi-runtime-android`. The ASR API classes (`ChibiAsrEngine`, `ChibiAsrListener`,
   `ChibiModelCatalog`, `ChibiModelStore`, ...) keep their names.
 - **Supported ABIs**: `arm64-v8a` (tested on a device; NEON kernels), `armeabi-v7a`, `x86_64`
   (built; scalar fallback kernels, not yet run on real hardware/emulator). Prebuilt `.so` files
   are committed under `android/src/main/jniLibs/`:
-  arm64-v8a 1,173,528 bytes, armeabi-v7a 895,620 bytes, x86_64 1,253,984 bytes (v0.3.0 was
-  1,063,776 / 806,368 / 1,129,536; v0.2.0 was 599,032 / 458,564 / 700,544 bytes; models are still
+  arm64-v8a 1,177,696 bytes, armeabi-v7a 895,620 bytes, x86_64 1,253,984 bytes (v0.4.0 was
+  1,173,528 / 895,620 / 1,253,984; v0.3.0 was 1,063,776 / 806,368 / 1,129,536; models are still
   separate downloads).
 - **Speed on SHARP SH-52F (Android 16)**, file-based tests:
   - ASR (unchanged from v0.2.0, 5.832 s sample): one-shot `recognize` int8 736–744 ms, int4
     798–802 ms; streaming `Listener` int8 1,219 ms, int4 1,301 ms; output text/kana identical.
     Model load int8 47 ms / int4 28 ms.
-  - Yomi: model load 17–18 ms, dictionary 8,898 words; `read("今日はいい天気ですね。")` gives
-    「キョウワイイテンキデスネ」 and layer 1 with 23 symbols.
-  - TTS: model load 5–9 ms; `voices = [yamato, mio]`, 53 symbols, sample rate 24,000 Hz,
+  - Yomi: model load 17 ms, dictionary 8,898 words; `read("今日はいい天気ですね。")` gives
+    「キョウワイイテンキデスネ」 and layer 1 with 23 symbols; each call takes about 39–40 ms
+    with NEON (about 75–76 ms in v0.4.0, roughly 1.9× faster).
+  - TTS: model load 5–10 ms; `voices = [yamato, mio]`, 53 symbols, sample rate 24,000 Hz,
     hop 256 (10.67 ms per frame), pitch values 4, max tokens 512. `speak("今日はいい天気ですね。")`
-    took 313–318 ms and returned 40,448 samples (1.685 s, about 5.3× real time), peak 0.848.
-    Two sentences returned 72,448 samples; three returned 121,344 samples.
-  - LLM (int4 model, greedy, max 12 tokens): model load 84 ms; `kinds = {"f32":25,"q4":86}`,
+    took 183–184 ms with NEON (v0.4.0 scalar local paths: 313–318 ms) and returned 40,448
+    samples (1.685 s, about 9.2× real time; v0.4.0: 5.3×), peak 0.892 (the upstream WASM SIMD
+    softmax summation order; scalar was 0.848). Two sentences returned 72,448 samples; three
+    returned 121,344 samples.
+  - LLM (int4 model, greedy, max 12 tokens): model load 81–86 ms; `kinds = {"f32":25,"q4":86}`,
     `bos = 1`, `eos = 2`, 4,096 positions. Encode/decode round-trips 「こんにちは、いい天気ですね。」.
     A 57-token prompt (`defaults` chat template: `first_user = "キャラクター：{card}\n\n相手の発話：{text}"`,
-    turns 4) prefilled in 275 ms and generated 5 tokens in about 76–79 ms each (660 ms total):
+    turns 4) prefilled in 275–276 ms and generated 5 tokens in about 75–79 ms each (about 660 ms total):
     「こんにちは。こちらこそ。」`cache_bytes = 5,603,328` (about 5.3 MiB). Streaming with
     `begin`/`next` produced the same 5 token ids as the one-shot reply.
-- **Kernels**: AArch64 NEON ports of the hot shared kernels (4 × 16 FMA linear micro-kernel and
-  transpose, Q8_0 / Q4_1 weight expansion, layer norm, GELU / SiLU / GLU, softmax / log-softmax,
-  dot, add) are used automatically on `arm64-v8a` by asr, yomi, tts and llm. `armeabi-v7a` and
-  `x86_64` (and host builds) use the upstream scalar fallbacks. Yomi/tts's Q4_1 integer matrix
-  (`integer.rs`) and TTS's local FFT/signal code are still scalar on Android (details and
-  benchmarks: [docs/NEON.md](docs/NEON.md)).
+- **Kernels**: every hand-written WASM SIMD/relaxed-SIMD kernel in the vendored crates now has
+  an AArch64 NEON port: the shared 4 × 16 FMA linear micro-kernel and transpose, Q8_0 / Q4_1
+  weight expansion, layer norm, GELU / SiLU / GLU, softmax / log-softmax, dot, add (asr, yomi,
+  tts, llm); the Q4_1 integer `Matrix` (`integer.rs`, yomi/tts); the TTS radix-2 FFT; and the
+  yomi/TTS attention softmax. They are used automatically on `arm64-v8a`. `armeabi-v7a` and
+  `x86_64` (and host builds) use the upstream scalar fallbacks. Upstream has no explicit SIMD
+  for TTS `signal.rs` / local `fastmath.rs`; those stay scalar (details and benchmarks:
+  [docs/NEON.md](docs/NEON.md)).
 
 ## Requirements
 
@@ -105,7 +111,7 @@ and depend on it:
 
 ```kotlin
 dependencies {
-    implementation("io.github.naofum:chibi-runtime-android:0.4.0")
+    implementation("io.github.naofum:chibi-runtime-android:0.4.1")
 }
 ```
 

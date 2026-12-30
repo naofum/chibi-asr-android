@@ -1,3 +1,4 @@
+// Modified by chibi-runtime-android: AArch64 NEON kernels added (see docs/NEON.md).
 //! Convolutions along rows and the attention's softmax, over row-major [rows, width] arrays.
 use chibi_core::linear::{accumulate, row_of};
 use chibi_core::weights::Weights;
@@ -93,6 +94,26 @@ fn exp_negative4(x: core::arch::wasm32::v128) -> core::arch::wasm32::v128 {
 
 /// The softmax of row · scale, in place. Unlike chibi_core::ops::softmax, the SIMD build divides the values past the
 /// last whole group of four by the sum instead of multiplying them by its inverse, which can differ in the last bit.
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+fn exp_negative4(x: core::arch::aarch64::float32x4_t) -> core::arch::aarch64::float32x4_t {
+    use core::arch::aarch64::*;
+    unsafe {
+        let x = vmaxq_f32(x, vdupq_n_f32(-87.0));
+        let n = vrndnq_f32(vmulq_f32(x, vdupq_n_f32(std::f32::consts::LOG2_E)));
+        let r = vsubq_f32(
+            vsubq_f32(x, vmulq_f32(n, vdupq_n_f32(0.693_145_75))),
+            vmulq_f32(n, vdupq_n_f32(1.428_606_8e-6)),
+        );
+        let mut p = vdupq_n_f32(0.001_391_7);
+        for c in [0.008_333_45f32, 0.041_666_42, 0.166_666_67, 0.5, 1.0, 1.0] {
+            p = vaddq_f32(vmulq_f32(p, r), vdupq_n_f32(c));
+        }
+        let scale = vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(n), vdupq_n_s32(127)));
+        vmulq_f32(p, vreinterpretq_f32_s32(scale))
+    }
+}
+
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 pub fn softmax(row: &mut [f32], scale: f32) {
     use core::arch::wasm32::*;
@@ -131,7 +152,45 @@ pub fn softmax(row: &mut [f32], scale: f32) {
 }
 
 /// The softmax of row · scale, in place.
-#[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+/// The same on 64-bit Arm (NEON), with the four lanes added and divided as the WebAssembly SIMD version does.
+#[cfg(target_arch = "aarch64")]
+pub fn softmax(row: &mut [f32], scale: f32) {
+    use core::arch::aarch64::*;
+    let lanes = row.len() / 4 * 4;
+    let p = row.as_mut_ptr();
+    unsafe {
+        let mut top = vdupq_n_f32(f32::NEG_INFINITY);
+        for i in (0..lanes).step_by(4) {
+            top = vmaxq_f32(top, vld1q_f32(p.add(i)));
+        }
+        let mut most = [0f32; 4];
+        vst1q_f32(most.as_mut_ptr(), top);
+        let top = row[lanes..].iter().copied().chain(most).fold(f32::NEG_INFINITY, f32::max);
+        let (shift, factor) = (vdupq_n_f32(top), vdupq_n_f32(scale));
+        let mut sum = vdupq_n_f32(0.0);
+        for i in (0..lanes).step_by(4) {
+            let e = exp_negative4(vmulq_f32(vsubq_f32(vld1q_f32(p.add(i)), shift), factor));
+            vst1q_f32(p.add(i), e);
+            sum = vaddq_f32(sum, e);
+        }
+        let mut parts = [0f32; 4];
+        vst1q_f32(parts.as_mut_ptr(), sum);
+        let mut total: f32 = parts.iter().sum();
+        for v in row[lanes..].iter_mut() {
+            *v = exp_negative((*v - top) * scale);
+            total += *v;
+        }
+        let inverse = vdupq_n_f32(1.0 / total);
+        for i in (0..lanes).step_by(4) {
+            vst1q_f32(p.add(i), vmulq_f32(vld1q_f32(p.add(i)), inverse));
+        }
+        for v in row[lanes..].iter_mut() {
+            *v /= total;
+        }
+    }
+}
+
+#[cfg(not(any(all(target_arch = "wasm32", target_feature = "simd128"), target_arch = "aarch64")))]
 pub fn softmax(row: &mut [f32], scale: f32) {
     let top = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let mut total = 0.0;

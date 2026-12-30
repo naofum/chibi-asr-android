@@ -7,8 +7,8 @@
 - Copied from upstream:
   - `upstream/crates/core` ← `crates/core` (with local AArch64 NEON additions, see below)
   - `upstream/crates/asr` ← `crates/asr` (unmodified)
-  - `upstream/crates/yomi` ← `crates/yomi` (unmodified)
-  - `upstream/crates/tts` ← `crates/tts` (unmodified)
+  - `upstream/crates/yomi` ← `crates/yomi` (with a local AArch64 NEON addition to `src/ops.rs`)
+  - `upstream/crates/tts` ← `crates/tts` (with local AArch64 NEON additions to `src/fft.rs` and `src/ops.rs`)
   - `upstream/crates/llm` ← `crates/llm` (unmodified)
 - Local modifications to `upstream/crates/core` (v0.2.0, all guarded by
   `#[cfg(target_arch = "aarch64")]`, each file carries a modification notice):
@@ -17,9 +17,16 @@
   - `src/linear.rs` — NEON FMA micro-kernel `block_neon::<1..4>` and 4 × 4 transpose.
   - `src/ops.rs` — NEON `layer_norm4_neon`, `gelu`, `silu`, `glu`, `softmax`,
     `log_softmax`, `dot`, `add`, `add_scaled`.
+  - `src/integer.rs` — NEON `round` (block quantization) and Q4_1 integer `tile`
+    (v0.4.1; exact integer dot products, same float32 scale/minimum order without FMA).
   - Details and benchmarks: [`NEON.md`](NEON.md). The shared kernels are used by
-    asr, yomi, tts and llm; yomi/tts also use `integer.rs` (Q4_1 integer Matrix), which is
-    still the upstream scalar implementation (not NEON-ported) on Android.
+    asr, yomi, tts and llm; yomi/tts's Q4_1 integer Matrix path now uses the NEON
+    `integer.rs` implementation.
+- Local modifications to the model crates (v0.4.1, each file carries a modification notice,
+  all guarded by `#[cfg(target_arch = "aarch64")]`; WebAssembly and scalar paths untouched):
+  - `upstream/crates/tts/src/fft.rs` — NEON radix-2 stages mirroring the WASM SIMD module.
+  - `upstream/crates/tts/src/ops.rs` — NEON `exp_negative4` and `softmax`.
+  - `upstream/crates/yomi/src/ops.rs` — NEON `exp_negative4` and `softmax`.
 - Local additions:
   - `bridge/` — C ABI wrapper replacing each crate's `src/web.rs` (`wasm-bindgen`) for
     Android/JNA, split into `common.rs`, `asr.rs`, `yomi.rs`, `tts.rs` and `llm.rs`:
@@ -67,8 +74,9 @@ escaping cases.
    chibi-runtime commit over `upstream/` (and update `upstream/LICENSE` and
    `CHIBI_RUNTIME_COMMIT`). Preserve or re-apply the NEON additions described in
    [`NEON.md`](NEON.md) (use `git diff` against the previous commit as a reference):
-   `fastmath.rs`, `weights.rs`, `linear.rs` and `ops.rs` under
-   `upstream/crates/core/src/`. Check the upstream changes to the scalar kernels first; the
+   `fastmath.rs`, `weights.rs`, `linear.rs`, `ops.rs` and `integer.rs` under
+   `upstream/crates/core/src/`, plus `fft.rs` / `ops.rs` in `crates/tts/src/` and `ops.rs`
+   in `crates/yomi/src/`. Check the upstream changes to the scalar kernels first; the
    NEON ports mirror their algorithms and summation order.
 2. Check each crate's `src/web.rs` and public API for changes and adjust the matching
    `bridge/src/{asr,yomi,tts}.rs` module:

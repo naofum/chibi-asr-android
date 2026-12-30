@@ -5,9 +5,10 @@ This product includes software from chibi-runtime
 (https://github.com/simulacra-inc/chibi-runtime), commit
 5108208f8384fe90f5bcc4cec58a6d9a9b08fb5d, licensed under the Apache License 2.0.
 The upstream crates (crates/core, crates/asr, crates/yomi, crates/tts and
-crates/llm) are included under upstream/; crates/asr, crates/yomi, crates/tts and
-crates/llm are unmodified, while crates/core has local AArch64 NEON additions to
-fastmath.rs, linear.rs, ops.rs and weights.rs (each file is marked, and
+crates/llm) are included under upstream/. crates/asr and crates/llm are unmodified;
+crates/core has local AArch64 NEON additions to fastmath.rs, integer.rs, linear.rs,
+ops.rs and weights.rs, crates/tts has local AArch64 NEON additions to fft.rs and ops.rs,
+and crates/yomi has a local AArch64 NEON addition to ops.rs (each file is marked, and
 docs/NEON.md describes the changes). The C ABI bridge (bridge/) and the
 Android/Kotlin library (android/) are additions of this project; the Kotlin TTS
 front end ports upstream js/frontend.js and js/tts.mjs, and the Kotlin chat

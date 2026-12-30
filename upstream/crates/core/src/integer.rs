@@ -1,3 +1,4 @@
+// Modified by chibi-runtime-android: AArch64 NEON kernels added (see docs/NEON.md).
 //! Matrix products on the integers of Q4_1 weights. Each row's inputs are rounded to 8 bits a block of 32 at a time, each
 //! block's products are added as integers, and the sum is scaled into a float32 output. The relaxed SIMD build adds sixteen
 //! products in one instruction where the float32 product makes four, at the cost of the inputs' rounding.
@@ -94,7 +95,7 @@ impl Q4<'_> {
     }
 
     /// sums[i][k][l] += output 4g + k of row 4(q + i) + l, for the N quads of rows from q.
-    #[cfg(not(all(target_arch = "wasm32", target_feature = "relaxed-simd")))]
+    #[cfg(not(any(all(target_arch = "wasm32", target_feature = "relaxed-simd"), target_arch = "aarch64")))]
     fn tile<const N: usize>(&self, x: &Rounded, q: usize, g: usize, sums: &mut [[[f32; 4]; 4]; QUADS]) {
         let w = self.outputs_of(g);
         for (i, sums) in sums[..N].iter_mut().enumerate() {
@@ -118,6 +119,70 @@ impl Q4<'_> {
                         *sum += x.scale[s + l] * scale * p as f32;
                         *sum += minimum * x.sum[s + l];
                     }
+                }
+            }
+        }
+    }
+
+    /// The same on 64-bit Arm (NEON): exact integer dot products of four rows, then the
+    /// same float32 operations in the same order as the scalar path (no fused multiply-adds).
+    #[cfg(target_arch = "aarch64")]
+    fn tile<const N: usize>(&self, x: &Rounded, q: usize, g: usize, sums: &mut [[[f32; 4]; 4]; QUADS]) {
+        use core::arch::aarch64::*;
+        let w = self.outputs_of(g);
+        unsafe {
+            let mut acc: [[float32x4_t; 4]; N] =
+                std::array::from_fn(|i| std::array::from_fn(|k| vld1q_f32(sums[i][k].as_ptr())));
+            let groups = self.inputs / 4;
+            let xp: [*const i8; N] = std::array::from_fn(|i| x.values.as_ptr().add((q + i) * groups * 16));
+            let wp: [*const u8; 4] = std::array::from_fn(|k| w[k].as_ptr());
+            let mask = vdupq_n_u8(15);
+            for b in 0..self.blocks {
+                let mut p = [[vdupq_n_s32(0); 4]; N];
+                for half in 0..2 {
+                    let mut words = [[0u32; 4]; 4];
+                    for k in 0..4 {
+                        let vk = vld1q_u8(wp[k].add(b * Q4_BYTES + 4));
+                        let masked = if half == 0 { vandq_u8(vk, mask) } else { vshrq_n_u8::<4>(vk) };
+                        vst1q_u32(words[k].as_mut_ptr(), vreinterpretq_u32_u8(masked));
+                    }
+                    for t in 0..4 {
+                        let h = 8 * b + 4 * half + t;
+                        let a: [int8x16_t; N] = std::array::from_fn(|i| vld1q_s8(xp[i].add(16 * h)));
+                        for k in 0..4 {
+                            let wv = vreinterpretq_s8_u32(vdupq_n_u32(words[k][t]));
+                            let wlo = vget_low_s8(wv);
+                            let whi = vget_high_s8(wv);
+                            for i in 0..N {
+                                let prod_lo = vmull_s8(vget_low_s8(a[i]), wlo);
+                                let prod_hi = vmull_s8(vget_high_s8(a[i]), whi);
+                                let lo = vpaddlq_s16(prod_lo);
+                                let hi = vpaddlq_s16(prod_hi);
+                                let dot = vpaddq_s32(lo, hi);
+                                p[i][k] = vaddq_s32(p[i][k], dot);
+                            }
+                        }
+                    }
+                }
+                for k in 0..4 {
+                    let block = std::slice::from_raw_parts(wp[k].add(b * Q4_BYTES), Q4_BYTES);
+                    let scale = crate::weights::half_at(block, 0);
+                    let minimum = crate::weights::half_at(block, 2);
+                    let scale_v = vdupq_n_f32(scale);
+                    let minimum_v = vdupq_n_f32(minimum);
+                    for i in 0..N {
+                        let s = ((q + i) * self.blocks + b) * 4;
+                        let xs = vld1q_f32(x.scale.as_ptr().add(s));
+                        let sum_x = vld1q_f32(x.sum.as_ptr().add(s));
+                        let pf = vcvtq_f32_s32(p[i][k]);
+                        acc[i][k] = vaddq_f32(acc[i][k], vmulq_f32(vmulq_f32(xs, scale_v), pf));
+                        acc[i][k] = vaddq_f32(acc[i][k], vmulq_f32(minimum_v, sum_x));
+                    }
+                }
+            }
+            for i in 0..N {
+                for k in 0..4 {
+                    vst1q_f32(sums[i][k].as_mut_ptr(), acc[i][k]);
                 }
             }
         }
@@ -225,7 +290,7 @@ impl Rounded {
 
 /// Rounds a block into the 4-byte groups out[at(h)..at(h) + 4] and gives its scale and the sum of its values, added in four
 /// lanes of eight values each (lane j takes values j, j + 4, ...) and then (lane 0 + lane 1) + (lane 2 + lane 3).
-#[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+#[cfg(not(any(all(target_arch = "wasm32", target_feature = "simd128"), target_arch = "aarch64")))]
 fn round(block: &[f32; BLOCK], out: &mut [i8], at: impl Fn(usize) -> usize) -> (f32, f32) {
     let largest = block.iter().fold(0f32, |m, v| m.max(v.abs()));
     let inverse = if largest > 0.0 { 127.0 / largest } else { 0.0 };
@@ -242,6 +307,39 @@ fn round(block: &[f32; BLOCK], out: &mut [i8], at: impl Fn(usize) -> usize) -> (
         }
     }
     (largest / 127.0, (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]))
+}
+
+/// The same on 64-bit Arm (NEON), with the same nearest-even rounding and lane sums.
+#[cfg(target_arch = "aarch64")]
+fn round(block: &[f32; BLOCK], out: &mut [i8], at: impl Fn(usize) -> usize) -> (f32, f32) {
+    use core::arch::aarch64::*;
+    unsafe {
+        let v: [float32x4_t; 8] = std::array::from_fn(|h| vld1q_f32(block.as_ptr().add(4 * h)));
+        let mut most = vabsq_f32(v[0]);
+        let mut lanes = v[0];
+        for h in 1..8 {
+            most = vmaxq_f32(most, vabsq_f32(v[h]));
+            lanes = vaddq_f32(lanes, v[h]);
+        }
+        let largest = vmaxvq_f32(most);
+        let inverse = if largest > 0.0 { 127.0 / largest } else { 0.0 };
+        let inv = vdupq_n_f32(inverse);
+        let mut q = [[0i32; 4]; 8];
+        for h in 0..8 {
+            let qf = vrndnq_f32(vmulq_f32(v[h], inv));
+            vst1q_s32(q[h].as_mut_ptr(), vcvtq_s32_f32(qf));
+        }
+        for h in 0..8 {
+            let base = at(h);
+            for t in 0..4 {
+                out[base + t] = q[h][t] as i8;
+            }
+        }
+        let mut parts = [0f32; 4];
+        vst1q_f32(parts.as_mut_ptr(), lanes);
+        let sum = (parts[0] + parts[1]) + (parts[2] + parts[3]);
+        (largest / 127.0, sum)
+    }
 }
 
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
