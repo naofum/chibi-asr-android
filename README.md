@@ -26,8 +26,9 @@ Model files are downloaded from Hugging Face at runtime and are not included in 
 
 - **v0.4.2** adds JitPack publishing (`maven-publish` + `jitpack.yml`; no library API or
   native changes from v0.4.1, only the model-download `User-Agent` version). JitPack
-  coordinates are `com.github.naofum:chibi-runtime-android:<tag>` (for example
-  `v0.4.2` or `main-SNAPSHOT`). **v0.4.1** completed the NEON port (Q4_1 `integer.rs`,
+  coordinates are `com.github.naofum:chibi-runtime-android:<version>` (tag `v0.4.2` is
+  published as `0.4.2`, without the leading `v`; commit hashes and `main-SNAPSHOT` also
+  work). **v0.4.1** completed the NEON port (Q4_1 `integer.rs`,
   TTS FFT, TTS/yomi softmax) after v0.4.0 added chibi-llm (and v0.3.0 added yomi and TTS
   after the v0.2.0 `chibi-asr-android` rename). For local composite builds and the GitHub
   Release AAR the Gradle coordinate remains `io.github.naofum:chibi-runtime-android:0.4.2`;
@@ -108,7 +109,8 @@ files) and `installedBytes()` cover every model and the dictionary.
 ### Gradle dependency (JitPack)
 
 Add JitPack to `settings.gradle.kts` (next to `google()` and `mavenCentral()`) and depend on
-the release tag, a commit hash or `main-SNAPSHOT`:
+the release version, a commit hash or `main-SNAPSHOT` (JitPack strips the leading `v` from
+tags, so tag `v0.4.2` is requested as `0.4.2`):
 
 ```kotlin
 dependencyResolutionManagement {
@@ -123,7 +125,7 @@ dependencyResolutionManagement {
 }
 
 dependencies {
-    implementation("com.github.naofum:chibi-runtime-android:v0.4.2")
+    implementation("com.github.naofum:chibi-runtime-android:0.4.2")
 }
 ```
 
