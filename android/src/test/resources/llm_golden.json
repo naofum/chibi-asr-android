@@ -1,0 +1,102 @@
+[
+ {
+  "name": "single",
+  "chat": {
+   "head": "<|begin|>",
+   "user": "<|user|>",
+   "assistant": "<|assistant|>",
+   "end": "<|end|>",
+   "first_user": "CARD:{card}\nUSER:{text}",
+   "turns": 3
+  },
+  "card": "CARD",
+  "messages": [
+   {
+    "role": "user",
+    "content": "hello"
+   }
+  ],
+  "prompt": "<|begin|><|user|>CARD:CARD\nUSER:hello<|assistant|>"
+ },
+ {
+  "name": "multi",
+  "chat": {
+   "head": "<|begin|>",
+   "user": "<|user|>",
+   "assistant": "<|assistant|>",
+   "end": "<|end|>",
+   "first_user": "CARD:{card}\nUSER:{text}",
+   "turns": 3
+  },
+  "card": "C",
+  "messages": [
+   {
+    "role": "user",
+    "content": "u1"
+   },
+   {
+    "role": "assistant",
+    "content": "a1"
+   },
+   {
+    "role": "user",
+    "content": "u2"
+   }
+  ],
+  "prompt": "<|begin|><|user|>CARD:C\nUSER:u1<|assistant|>a1<|end|><|user|>u2<|assistant|>"
+ },
+ {
+  "name": "truncate",
+  "chat": {
+   "head": "<|begin|>",
+   "user": "<|user|>",
+   "assistant": "<|assistant|>",
+   "end": "<|end|>",
+   "first_user": "CARD:{card}\nUSER:{text}",
+   "turns": 2
+  },
+  "card": "C",
+  "messages": [
+   {
+    "role": "user",
+    "content": "u1"
+   },
+   {
+    "role": "assistant",
+    "content": "a1"
+   },
+   {
+    "role": "user",
+    "content": "u2"
+   },
+   {
+    "role": "assistant",
+    "content": "a2"
+   },
+   {
+    "role": "user",
+    "content": "u3"
+   }
+  ],
+  "prompt": "<|begin|><|user|>CARD:C\nUSER:u2<|assistant|>a2<|end|><|user|>u3<|assistant|>"
+ },
+ {
+  "name": "escaped",
+  "chat": {
+   "head": "<|begin|>",
+   "user": "<|user|>",
+   "assistant": "<|assistant|>",
+   "end": "<|end|>",
+   "first_user": "{{card}}|{{text}}|{{}}|{{other}}|{missing}",
+   "turns": 3
+  },
+  "card": "C",
+  "messages": [
+   {
+    "role": "user",
+    "content": "hi"
+   }
+  ],
+  "prompt": "<|begin|><|user|>{card}|{text}|{}|{other}|undefined<|assistant|>"
+ }
+]

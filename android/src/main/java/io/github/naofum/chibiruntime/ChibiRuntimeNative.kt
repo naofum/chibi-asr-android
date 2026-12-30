@@ -62,6 +62,30 @@ internal interface ChibiRuntimeLibrary : Library {
     fun chibi_tts_durations(synth: Pointer): Pointer?
     fun chibi_tts_audio_free(ptr: Pointer, len: Long)
 
+    // LLM
+    fun chibi_llm_new(path: String, seed: Int): Pointer?
+    fun chibi_llm_free(llm: Pointer)
+    fun chibi_llm_reset(llm: Pointer)
+    fun chibi_llm_bos(llm: Pointer): Int
+    fun chibi_llm_eos(llm: Pointer): Int
+    fun chibi_llm_room(llm: Pointer): Int
+    fun chibi_llm_defaults(llm: Pointer): Pointer?
+    fun chibi_llm_kinds(llm: Pointer): Pointer?
+    fun chibi_llm_encode(llm: Pointer, text: String): Pointer?
+    fun chibi_llm_decode(llm: Pointer, ids: IntArray, idsLen: Int): Pointer?
+    fun chibi_llm_begin(llm: Pointer, prompt: IntArray, promptLen: Int): Long
+    fun chibi_llm_next(llm: Pointer, temperature: Float, topK: Int, topP: Float, penalty: Float): Int
+    fun chibi_llm_reply(
+        llm: Pointer,
+        prompt: IntArray,
+        promptLen: Int,
+        max: Int,
+        temperature: Float,
+        topK: Int,
+        topP: Float,
+        penalty: Float,
+    ): Pointer?
+
     // Shared
     fun chibi_last_error(): Pointer
     fun chibi_string_free(text: Pointer)

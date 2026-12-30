@@ -1,6 +1,6 @@
 [package]
 name = "chibi-runtime-bridge"
-description = "C ABI wrapper around chibi-runtime (ASR, yomi, TTS) for Android (JNA)"
+description = "C ABI wrapper around chibi-runtime (ASR, yomi, TTS, LLM) for Android (JNA)"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -14,4 +14,5 @@ chibi-core.workspace = true
 chibi-asr = { path = "../upstream/crates/asr" }
 chibi-yomi = { path = "../upstream/crates/yomi" }
 chibi-tts = { path = "../upstream/crates/tts" }
+chibi-llm = { path = "../upstream/crates/llm" }
 serde_json.workspace = true

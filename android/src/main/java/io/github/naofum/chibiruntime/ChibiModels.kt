@@ -134,6 +134,39 @@ object ChibiTtsModelCatalog {
 }
 
 /**
+ * The chibi-llm model files pinned at Hugging Face revision 24b42ce1...
+ * (int8 is upstream's default; int4 is smaller).
+ */
+object ChibiLlmModelCatalog {
+    const val REPOSITORY = "simulacra-inc/chibi-llm"
+    const val REVISION = "24b42ce1025c08974bf3689560afd748e1009015"
+    private const val BASE_URL = "https://huggingface.co/$REPOSITORY/resolve/$REVISION/chibi-runtime"
+
+    val INT8 = ChibiModelSpec(
+        id = "int8",
+        fileName = "chibi-llm-int8.gguf",
+        url = "$BASE_URL/chibi-llm-int8.gguf",
+        sizeBytes = 71_323_680L,
+        sha256 = "4629f42ca4353183c39101253eaa1a05ef811c18c42999d584748f9438bfba4e",
+    )
+
+    val INT4 = ChibiModelSpec(
+        id = "int4",
+        fileName = "chibi-llm-int4.gguf",
+        url = "$BASE_URL/chibi-llm-int4.gguf",
+        sizeBytes = 42_135_584L,
+        sha256 = "5730963c97b7448e2505051c3c75bed2f5f8b15f4cb02eafaa01571d5c45ac31",
+    )
+
+    val all: List<ChibiModelSpec> = listOf(INT8, INT4)
+
+    val default: ChibiModelSpec get() = INT8
+
+    fun byId(id: String): ChibiModelSpec? =
+        all.firstOrNull { it.id.equals(id, ignoreCase = true) }
+}
+
+/**
  * Downloads, SHA-256-verifies and stores chibi-runtime models (GGUF) and
  * dictionaries in app-private storage (`filesDir/models/chibi` by default).
  */
@@ -188,7 +221,7 @@ class ChibiModelStore(
             connectTimeout = 20_000
             readTimeout = 30_000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "chibi-runtime-android/0.3.0 (Android)")
+            setRequestProperty("User-Agent", "chibi-runtime-android/0.4.0 (Android)")
             setRequestProperty("Accept", "*/*")
         }
         try {
@@ -254,8 +287,8 @@ class ChibiModelStore(
     }
 
     companion object {
-        val allSpecs: List<ChibiModelSpec> =
-            ChibiModelCatalog.all + ChibiYomiModelCatalog.all + ChibiYomiModelCatalog.WORDS + ChibiTtsModelCatalog.all
+        val allSpecs: List<ChibiModelSpec> = ChibiModelCatalog.all + ChibiYomiModelCatalog.all +
+            ChibiYomiModelCatalog.WORDS + ChibiTtsModelCatalog.all + ChibiLlmModelCatalog.all
 
         fun sha256(file: File): String {
             val digest = MessageDigest.getInstance("SHA-256")

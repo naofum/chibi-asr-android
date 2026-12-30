@@ -82,7 +82,23 @@ class ChibiCatalogTest {
             )
         }
 
-        assertEquals(7, ChibiModelStore.allSpecs.size)
+        assertEquals(ChibiLlmModelCatalog.INT8, ChibiLlmModelCatalog.default)
+        assertEquals(2, ChibiLlmModelCatalog.all.size)
+        assertEquals(ChibiLlmModelCatalog.INT4, ChibiLlmModelCatalog.byId("INT4"))
+        assertEquals("chibi-llm-int8.gguf", ChibiLlmModelCatalog.INT8.fileName)
+        assertEquals(71_323_680L, ChibiLlmModelCatalog.INT8.sizeBytes)
+        assertEquals("4629f42ca4353183c39101253eaa1a05ef811c18c42999d584748f9438bfba4e", ChibiLlmModelCatalog.INT8.sha256)
+        assertEquals("chibi-llm-int4.gguf", ChibiLlmModelCatalog.INT4.fileName)
+        assertEquals(42_135_584L, ChibiLlmModelCatalog.INT4.sizeBytes)
+        assertEquals("5730963c97b7448e2505051c3c75bed2f5f8b15f4cb02eafaa01571d5c45ac31", ChibiLlmModelCatalog.INT4.sha256)
+        ChibiLlmModelCatalog.all.forEach { spec ->
+            assertEquals(
+                "https://huggingface.co/${ChibiLlmModelCatalog.REPOSITORY}/resolve/${ChibiLlmModelCatalog.REVISION}/chibi-runtime/${spec.fileName}",
+                spec.url,
+            )
+        }
+
+        assertEquals(9, ChibiModelStore.allSpecs.size)
         assertEquals(ChibiModelStore.allSpecs.size, ChibiModelStore.allSpecs.map { it.fileName }.distinct().size)
     }
 

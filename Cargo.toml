@@ -5,6 +5,7 @@ members = [
     "upstream/crates/asr",
     "upstream/crates/yomi",
     "upstream/crates/tts",
+    "upstream/crates/llm",
     "bridge",
 ]
 

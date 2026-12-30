@@ -9,7 +9,7 @@ the scalar fallbacks.
 
 Each modified upstream file starts with a notice that it was modified for
 chibi-runtime-android (formerly chibi-asr-android). The same shared kernels are used
-by chibi-asr, chibi-yomi and chibi-tts. Modified files:
+by chibi-asr, chibi-yomi, chibi-tts and chibi-llm. Modified files:
 
 | File | NEON additions |
 | --- | --- |
@@ -31,7 +31,9 @@ by chibi-asr, chibi-yomi and chibi-tts. Modified files:
   the upstream scalar implementation on Android. TTS also has its own scalar
   `fastmath.rs`, `fft.rs`, `ops.rs` and `signal.rs`. The measured TTS int4 speed on
   SHARP SH-52F is about 0.31 s for 1.69 s of audio (5.3× real time) in the file-based
-  device test, so these remain optional optimizations.
+  device test, so these remain optional optimizations. The int4 chibi-llm model (Q4
+  weights on the shared `Weights`/`linear` path) generated about 76–79 ms per token in
+  the device test.
 - **No extra build flags**: NEON is part of the `aarch64-linux-android` baseline, so the
   existing `tools/build-native.*` scripts need no changes.
 - **No extra memory**: the kernels work on the existing buffers; heap live/peak figures

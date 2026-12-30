@@ -11,6 +11,7 @@
 
 mod asr;
 mod common;
+mod llm;
 mod tts;
 mod yomi;
 

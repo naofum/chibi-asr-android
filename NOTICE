@@ -4,16 +4,20 @@ Copyright 2026 naofum
 This product includes software from chibi-runtime
 (https://github.com/simulacra-inc/chibi-runtime), commit
 5108208f8384fe90f5bcc4cec58a6d9a9b08fb5d, licensed under the Apache License 2.0.
-The upstream crates (crates/core, crates/asr, crates/yomi and crates/tts) are
-included under upstream/; crates/asr, crates/yomi and crates/tts are unmodified,
-while crates/core has local AArch64 NEON additions to fastmath.rs, linear.rs,
-ops.rs and weights.rs (each file is marked, and docs/NEON.md describes the
-changes). The C ABI bridge (bridge/) and the Android/Kotlin library (android/)
-are additions of this project.
+The upstream crates (crates/core, crates/asr, crates/yomi, crates/tts and
+crates/llm) are included under upstream/; crates/asr, crates/yomi, crates/tts and
+crates/llm are unmodified, while crates/core has local AArch64 NEON additions to
+fastmath.rs, linear.rs, ops.rs and weights.rs (each file is marked, and
+docs/NEON.md describes the changes). The C ABI bridge (bridge/) and the
+Android/Kotlin library (android/) are additions of this project; the Kotlin TTS
+front end ports upstream js/frontend.js and js/tts.mjs, and the Kotlin chat
+wrapper ports js/llm.mjs (Apache-2.0).
 
-The chibi-asr, chibi-yomi and chibi-tts model files and chibi-yomi's words.tsv
-are distributed separately by simulacra-inc under the Apache License 2.0:
+The chibi-asr, chibi-yomi, chibi-tts and chibi-llm model files and chibi-yomi's
+words.tsv are distributed separately by simulacra-inc under the Apache License
+2.0:
 https://huggingface.co/simulacra-inc/chibi-asr
 https://huggingface.co/simulacra-inc/chibi-yomi
 https://huggingface.co/simulacra-inc/chibi-tts
+https://huggingface.co/simulacra-inc/chibi-llm
 They are not bundled with this repository.
