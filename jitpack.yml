@@ -1,0 +1,4 @@
+jdk:
+  - openjdk21
+install:
+  - ./gradlew :chibi-runtime-android:publishReleasePublicationToMavenLocal -x test
