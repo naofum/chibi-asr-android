@@ -118,10 +118,10 @@ dependencies {
 JNA (`net.java.dev.jna:jna:5.18.1@aar`) is an `api` dependency of the library and is resolved
 automatically. Prebuilt AARs are attached to
 [GitHub Releases](https://github.com/naofum/chibi-runtime-android/releases) by the CI workflow on
-every `v*` tag push as `chibi-runtime-android-<tag>.aar` (`v0.4.0`:
-`chibi-runtime-android-v0.4.0.aar`, 1,701,375 bytes, SHA-256
-`ac7fa1b4da88e51cadc6480c2a0139aefcfaa30638b465673d74d5fd4fd9c76b`; local release build
-1,580,329 bytes; v0.3.0 was 1,515,898 bytes); the same file is available locally at
+every `v*` tag push as `chibi-runtime-android-<tag>.aar` (`v0.4.1`:
+`chibi-runtime-android-v0.4.1.aar`, 1,704,463 bytes, SHA-256
+`a993ab1899801a21222cf47293462896e9af7b8d04cbebc10b8a751b444593bf`; local release build
+1,583,547 bytes; v0.4.0 was 1,701,375 bytes); the same file is available locally at
 `android/build/outputs/aar/chibi-runtime-android-release.aar`. If you use a standalone AAR instead
 of the Gradle dependency, add the JNA AAR to your app's dependencies yourself.
 
